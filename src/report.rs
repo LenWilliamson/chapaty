@@ -11,5 +11,5 @@ pub mod portfolio_performance;
 pub mod return_histogram;
 #[cfg(test)]
 mod test_support;
-pub mod trade_list;
+pub mod selection;
 pub mod trade_statistics;

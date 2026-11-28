@@ -140,8 +140,8 @@ impl TryFrom<&GroupedJournal<'_>> for CumulativeReturns {
     }
 }
 
-fn exprs(init_val: u32) -> Vec<Expr> {
-    vec![
+fn exprs(init_val: u32) -> [Expr; CumulativeReturnCol::COUNT] {
+    [
         // === Identifiers ===
         col(JournalCol::RowId).define_as(CumulativeReturnCol::RowId, DataType::UInt32),
         col(JournalCol::EpisodeId).define_as(CumulativeReturnCol::EpisodeId, DataType::UInt32),

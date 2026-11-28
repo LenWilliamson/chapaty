@@ -47,6 +47,7 @@ impl PortfolioPerformance {
         self.get(metric, 0)
     }
 }
+
 impl Default for PortfolioPerformance {
     fn default() -> Self {
         let df = DataFrame::empty_with_schema(&Self::to_schema());
@@ -156,13 +157,13 @@ impl TryFrom<&GroupedJournal<'_>> for PortfolioPerformance {
     clippy::too_many_lines,
     reason = "assembles the complete set of Polars risk-metric expressions in one place so the metric definitions stay together"
 )]
-fn exprs(cfg: RiskMetricsConfig) -> Vec<Expr> {
+fn exprs(cfg: RiskMetricsConfig) -> [Expr; PortfolioPerformanceCol::COUNT] {
     let return_col = JournalCol::RealizedReturnDollars;
     let exit_reason_col = JournalCol::ExitReason;
     let trade_state_col = JournalCol::TradeState;
     let init_val = cfg.initial_portfolio_value();
 
-    vec![
+    [
         // === Profitability ===
         net_profit_expr(return_col, trade_state_col)
             .define_as(PortfolioPerformanceCol::NetProfit, DataType::Float64),

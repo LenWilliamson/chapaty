@@ -2,13 +2,8 @@ use polars::prelude::{Expr, IntoLazy, LazyGroupBy, PlSmallStr, col};
 use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
-    error::ChapatyResult,
-    report::{
-        cumulative_returns::CumulativeReturns,
-        io::Report,
-        journal::{Journal, JournalCol},
-        portfolio_performance::PortfolioPerformance,
-        trade_statistics::TradeStatistics,
+    error::ChapatyResult, report::{
+        cumulative_returns::CumulativeReturns, io::Report, journal::{Journal, JournalCol}, portfolio_performance::PortfolioPerformance, selection::Selection, trade_statistics::TradeStatistics,
     },
 };
 
@@ -54,6 +49,10 @@ impl GroupedJournal<'_> {
     /// # Errors
     /// Returns an error if grouped conversion to trade statistics fails.
     pub fn trade_stats(&self) -> ChapatyResult<TradeStatistics> {
+        self.try_into()
+    }
+
+    pub fn selection(&self) -> ChapatyResult<Selection> {
         self.try_into()
     }
 

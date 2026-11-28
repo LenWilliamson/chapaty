@@ -157,7 +157,7 @@ impl Environment {
     /// 3. Estimate your total wait time: `(Single Time * Total Agents) / CPU
     ///    Cores`.
     ///
-    /// This simple check prevents surprises—like discovering a 1M run will take
+    /// This simple check prevents surprises like discovering a 1M run will take
     /// 2 weeks instead of 2 hours.
     ///
     /// # Errors

@@ -126,12 +126,12 @@ impl TryFrom<&GroupedJournal<'_>> for TradeStatistics {
     }
 }
 
-fn exprs() -> Vec<Expr> {
+fn exprs() -> [Expr; TradeStatCol::COUNT] {
     let return_col = JournalCol::RealizedReturnInTicks;
     let trade_state_col = JournalCol::TradeState;
     let trade_kind_col = JournalCol::TradeKind;
 
-    vec![
+    [
         // === Trade counts ===
         winning_trade_count_expr(return_col, trade_state_col)
             .define_as(TradeStatCol::WinningTradeCount, DataType::UInt32),

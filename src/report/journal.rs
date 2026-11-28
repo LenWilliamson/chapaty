@@ -1,11 +1,8 @@
 use std::sync::Arc;
 
-use polars::{
-    prelude::{
-        DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions,
-        TimeUnit, TimeZone, lit,
-    },
-    series::IsSorted,
+use polars::prelude::{
+    DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions, TimeUnit,
+    TimeZone, lit,
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
@@ -22,7 +19,7 @@ use crate::{
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         portfolio_performance::PortfolioPerformance,
         return_histogram::ReturnHistogram,
-        trade_list::Trades,
+        selection::Selection,
         trade_statistics::TradeStatistics,
     },
 };
@@ -188,7 +185,9 @@ impl JournalCol {
     }
 }
 
-/// The Journal struct acts as a wrapper around the analytical data.
+/// The trade journal of a backtest, with one row per trade.
+///
+/// Rows are always sorted by entry time, oldest first.
 #[derive(Debug, Clone)]
 pub struct Journal {
     df: DataFrame,
@@ -236,38 +235,8 @@ impl Journal {
         self.try_into()
     }
 
-    /// Selects trades of this journal, such as the latest or the best ones.
-    ///
-    /// Nothing is computed until you call a method of [`Trades`]. Each of them
-    /// returns a [`TradeList`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use chapaty::prelude::*;
-    ///
-    /// # fn main() -> ChapatyResult<()> {
-    /// // Usually the result of `env.evaluate_agent(&mut agent)`.
-    /// let journal = Journal::default();
-    ///
-    /// // Open trades first, then closed ones, newest first.
-    /// let latest = journal.trades().latest(100)?;
-    /// // Closed winners, the biggest profit first.
-    /// let best = journal.trades().best(15)?;
-    /// // Closed losers, the biggest loss first.
-    /// let worst = journal.trades().worst(15)?;
-    ///
-    /// // Every selection is a report with the columns of the journal.
-    /// assert_eq!(best.base_name(), "best_trades");
-    /// assert_eq!(best.as_df().width(), journal.as_df().width());
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// [`TradeList`]: crate::report::trade_list::TradeList
-    #[must_use]
-    pub fn trades(&self) -> Trades<'_> {
-        self.into()
+    pub fn selection(&self) -> ChapatyResult<Selection> {
+        self.try_into()
     }
 
     /// Realized profit and trade count per exit day.
@@ -336,16 +305,6 @@ impl Journal {
                 SortMultipleOptions::default(),
             )
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
-
-        sorted_df
-            .column(JournalCol::EntryTimestamp.as_str())
-            .ok()
-            .map(|s| s.is_sorted_flag() == IsSorted::Ascending)
-            .ok_or_else(|| {
-                ChapatyError::Data(DataError::DataFrame(
-                    "Journal must be sorted by entry timestamp".to_string(),
-                ))
-            })?;
 
         Ok(Self {
             df: sorted_df,
