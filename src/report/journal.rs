@@ -235,6 +235,10 @@ impl Journal {
         self.try_into()
     }
 
+    /// Selects the latest, best and worst trades of this journal.
+    ///
+    /// # Errors
+    /// Returns an error if conversion to [`Selection`] fails.
     pub fn selection(&self) -> ChapatyResult<Selection> {
         self.try_into()
     }

@@ -9,7 +9,7 @@ pub mod leaderboard;
 mod polars_ext;
 pub mod portfolio_performance;
 pub mod return_histogram;
+pub mod selection;
 #[cfg(test)]
 mod test_support;
-pub mod selection;
 pub mod trade_statistics;
