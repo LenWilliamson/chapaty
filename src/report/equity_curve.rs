@@ -3,7 +3,7 @@ use std::sync::Arc;
 use polars::{
     prelude::{
         ClosedWindow, DataFrame, DataType, Duration, DynamicGroupOptions, Field, IntoLazy,
-        PlSmallStr, Schema, SchemaRef, SortMultipleOptions, TimeUnit, TimeZone, all, col,
+        PlSmallStr, Schema, SchemaRef, SortMultipleOptions, all, col,
     },
     series::IsSorted,
 };
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
+    data::{common::RiskMetricsConfig, domain::utc_datetime_dtype},
     error::{ChapatyError, ChapatyResult, DataError},
     report::{
         drawdown::Drawdowns,
@@ -73,6 +74,7 @@ impl EquityCurveCol {
 #[derive(Debug, Clone)]
 pub struct EquityCurveReport {
     df: DataFrame,
+    risk_metrics_config: RiskMetricsConfig,
 }
 
 impl EquityCurveReport {
@@ -82,17 +84,31 @@ impl EquityCurveReport {
     /// [`DrawdownCol::DepthUsd`] is not sorted, so its largest value can be in
     /// a later row.
     ///
-    /// `starting_capital` is added to the portfolio value, so the percentages
-    /// use the same base as the journal. Pass
-    /// `journal.risk_metrics_config().initial_portfolio_value()`.
+    /// The report is saved as `drawdowns`. Set a file stem to keep it apart
+    /// from other drawdown reports in the same directory. The stem replaces the
+    /// whole name.
+    ///
+    /// ```no_run
+    /// # use chapaty::prelude::*;
+    /// # fn export(curve: &EquityCurveReport) -> ChapatyResult<()> {
+    /// let config = FileConfig::default().with_file_stem("equity_curve_drawdowns");
+    /// curve.drawdowns()?.to_file_sync(&config)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// [`DrawdownCol::DepthPct`]: crate::report::drawdown::DrawdownCol::DepthPct
     /// [`DrawdownCol::DepthUsd`]: crate::report::drawdown::DrawdownCol::DepthUsd
     ///
     /// # Errors
     /// Returns an error if the curve cannot be read.
-    pub fn drawdowns(&self, starting_capital: u32) -> ChapatyResult<Drawdowns> {
-        Drawdowns::from_equity_curve(self, starting_capital)
+    pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
+        self.try_into()
+    }
+
+    #[must_use]
+    pub const fn risk_metrics_config(&self) -> RiskMetricsConfig {
+        self.risk_metrics_config
     }
 
     /// Downsamples the equity curve to End-Of-Day (EOD) resolution.
@@ -150,7 +166,7 @@ impl EquityCurveReport {
             .with_row_index(EquityCurveCol::RowId.into(), None)
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
-        Self::new(&eod_df)
+        Self::new(&eod_df, self.risk_metrics_config)
     }
 }
 
@@ -171,7 +187,7 @@ impl Report for EquityCurveReport {
 }
 
 impl EquityCurveReport {
-    pub(crate) fn new(df: &DataFrame) -> ChapatyResult<Self> {
+    pub(crate) fn new(df: &DataFrame, config: RiskMetricsConfig) -> ChapatyResult<Self> {
         let sorted_df = df
             .sort([EquityCurveCol::Timestamp], SortMultipleOptions::default())
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
@@ -186,14 +202,20 @@ impl EquityCurveReport {
                 ))
             })?;
 
-        Ok(Self { df: sorted_df })
+        Ok(Self {
+            df: sorted_df,
+            risk_metrics_config: config,
+        })
     }
 }
 
 impl Default for EquityCurveReport {
     fn default() -> Self {
         let df = DataFrame::empty_with_schema(&Self::to_schema());
-        Self { df }
+        Self {
+            df,
+            risk_metrics_config: RiskMetricsConfig::default(),
+        }
     }
 }
 
@@ -203,9 +225,7 @@ impl ToSchema for EquityCurveReport {
             .map(|col| {
                 let dtype = match col {
                     EquityCurveCol::RowId | EquityCurveCol::EpisodeId => DataType::UInt32,
-                    EquityCurveCol::Timestamp => {
-                        DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-                    }
+                    EquityCurveCol::Timestamp => utc_datetime_dtype(),
                     EquityCurveCol::PortfolioValue => DataType::Float64,
                 };
                 Field::new(col.into(), dtype)
@@ -235,10 +255,7 @@ mod test {
     /// Casts the mock integer timestamp column into the strict Datetime schema.
     fn format_mock_df(df: DataFrame) -> DataFrame {
         df.lazy()
-            .with_column(col(EquityCurveCol::Timestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(TimeZone::UTC),
-            )))
+            .with_column(col(EquityCurveCol::Timestamp).cast(utc_datetime_dtype()))
             .collect()
             .unwrap()
     }
@@ -263,8 +280,8 @@ mod test {
             .collect()
             .expect("Failed to collect DataFrame from LazyFrame");
 
-        let equity_curve =
-            EquityCurveReport::new(&df).expect("Failed to create EquityCurveReport from DataFrame");
+        let equity_curve = EquityCurveReport::new(&df, RiskMetricsConfig::default())
+            .expect("Failed to create EquityCurveReport from DataFrame");
         let df = &equity_curve.as_df();
 
         let current_schema = df.schema();
@@ -345,7 +362,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -402,7 +420,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -448,7 +467,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -493,7 +513,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")

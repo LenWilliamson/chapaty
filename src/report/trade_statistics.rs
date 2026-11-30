@@ -4,13 +4,14 @@ use polars::{
     frame::DataFrame,
     prelude::{
         DataType, Expr, Field, FillNullStrategy, IntoLazy, Null, PlSmallStr, QuantileMethod,
-        Schema, SchemaRef, TimeUnit, col, lit, when,
+        Schema, SchemaRef, col, lit, when,
     },
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumCount, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
+    data::domain::TIME_UNIT,
     error::{ChapatyError, ChapatyResult},
     gym::trading::types::{StateKind, TradeKind},
     report::{
@@ -84,9 +85,7 @@ impl ToSchema for TradeStatistics {
                     | TradeStatCol::AvgLossDuration
                     | TradeStatCol::MedianLossDuration
                     | TradeStatCol::LowerQuantileLossDuration
-                    | TradeStatCol::UpperQuantileLossDuration => {
-                        DataType::Duration(TimeUnit::Microseconds)
-                    }
+                    | TradeStatCol::UpperQuantileLossDuration => DataType::Duration(TIME_UNIT),
                 };
                 Field::new(col.into(), dtype)
             })
@@ -159,60 +158,56 @@ fn exprs() -> [Expr; TradeStatCol::COUNT] {
         // === Trade durations ===
         avg_trade_duration_expr().define_as(
             TradeStatCol::AvgTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         median_trade_duration_expr().define_as(
             TradeStatCol::MedianTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         min_trade_duration_expr().define_as(
             TradeStatCol::MinTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         max_trade_duration_expr().define_as(
             TradeStatCol::MaxTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         lower_quantile_trade_duration_expr().define_as(
             TradeStatCol::LowerQuantileTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         upper_quantile_trade_duration_expr().define_as(
             TradeStatCol::UpperQuantileTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         // === Duration breakdown by outcome ===
-        avg_win_duration_expr(return_col).define_as(
-            TradeStatCol::AvgWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
-        ),
+        avg_win_duration_expr(return_col)
+            .define_as(TradeStatCol::AvgWinDuration, DataType::Duration(TIME_UNIT)),
         median_win_duration_expr(return_col).define_as(
             TradeStatCol::MedianWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         lower_quantile_win_duration_expr(return_col).define_as(
             TradeStatCol::LowerQuantileWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         upper_quantile_win_duration_expr(return_col).define_as(
             TradeStatCol::UpperQuantileWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        avg_loss_duration_expr(return_col).define_as(
-            TradeStatCol::AvgLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
-        ),
+        avg_loss_duration_expr(return_col)
+            .define_as(TradeStatCol::AvgLossDuration, DataType::Duration(TIME_UNIT)),
         median_loss_duration_expr(return_col).define_as(
             TradeStatCol::MedianLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         lower_quantile_loss_duration_expr(return_col).define_as(
             TradeStatCol::LowerQuantileLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         upper_quantile_loss_duration_expr(return_col).define_as(
             TradeStatCol::UpperQuantileLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         // === Unrealized tracking ===
         unrealized_win_count_expr(return_col)

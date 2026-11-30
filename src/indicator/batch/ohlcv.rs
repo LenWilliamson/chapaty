@@ -385,12 +385,10 @@ mod tests {
     )]
     use std::path::PathBuf;
 
-    use polars::prelude::{
-        DataType, LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt, TimeUnit,
-    };
+    use polars::prelude::{LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt};
 
     use super::*;
-    use crate::indicator::config::RsiWindow;
+    use crate::{data::domain::utc_datetime_dtype, indicator::config::RsiWindow};
 
     // ============================================================================
     // Test Fixtures & Helpers
@@ -412,16 +410,10 @@ mod tests {
             .expect("Failed to parse fixture CSV")
             .select([
                 col("open_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::OpenTimestamp.as_str()),
                 col("close_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::PointInTime.as_str()),
                 // Rename the metrics (Implicitly drops 'exchange', 'symbol',
                 // etc.)

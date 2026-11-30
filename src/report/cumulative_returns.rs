@@ -4,13 +4,14 @@ use polars::{
     frame::DataFrame,
     prelude::{
         DataType, ExplodeOptions, Expr, Field, FillNullStrategy, IntoLazy, Null, PlSmallStr,
-        Schema, SchemaRef, TimeUnit, TimeZone, col, cols, lit, when,
+        Schema, SchemaRef, col, cols, lit, when,
     },
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumCount, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
+    data::domain::utc_datetime_dtype,
     error::{ChapatyError, ChapatyResult},
     report::{
         grouped::{GroupedFrameExt, GroupedJournal},
@@ -68,9 +69,7 @@ impl ToSchema for CumulativeReturns {
                     | CumulativeReturnCol::ExitReason => DataType::String,
 
                     CumulativeReturnCol::CumulativeTimestamp
-                    | CumulativeReturnCol::LastPeakTimestamp => {
-                        DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-                    }
+                    | CumulativeReturnCol::LastPeakTimestamp => utc_datetime_dtype(),
 
                     CumulativeReturnCol::Quantity
                     | CumulativeReturnCol::PeakCumulativeReturnUsd
@@ -157,12 +156,10 @@ fn exprs(init_val: u32) -> [Expr; CumulativeReturnCol::COUNT] {
         // === Time ===
         col(JournalCol::ExitTimestamp).define_as(
             CumulativeReturnCol::CumulativeTimestamp,
-            DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC)),
+            utc_datetime_dtype(),
         ),
-        last_peak_timestamp_expr(init_val).define_as(
-            CumulativeReturnCol::LastPeakTimestamp,
-            DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC)),
-        ),
+        last_peak_timestamp_expr(init_val)
+            .define_as(CumulativeReturnCol::LastPeakTimestamp, utc_datetime_dtype()),
         // === Equity curve metrics ===
         peak_cumulative_return_usd_expr(init_val).define_as(
             CumulativeReturnCol::PeakCumulativeReturnUsd,

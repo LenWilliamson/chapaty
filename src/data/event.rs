@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use polars::{
     df,
     frame::DataFrame,
-    prelude::{DataType, IntoLazy, PlSmallStr, TimeUnit, col},
+    prelude::{IntoLazy, PlSmallStr, col},
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString, IntoStaticStr};
@@ -16,6 +16,7 @@ use crate::{
             AggregatedPrice, CandleDirection, Count, CountryCode, DataBroker, EconomicCategory,
             EconomicDataSource, EconomicEventImpact, EconomicValue, Exchange, ExecutionDepth,
             LiquiditySide, MarketKind, Period, Price, Quantity, Symbol, TradeId, Volume,
+            utc_datetime_dtype,
         },
     },
     error::{ChapatyError, ChapatyResult, DataError},
@@ -465,14 +466,8 @@ impl MarketProfile for Tpo {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(ProfileCol::WindowStart).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(ProfileCol::WindowEnd).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(ProfileCol::WindowStart).cast(utc_datetime_dtype()),
+            col(ProfileCol::WindowEnd).cast(utc_datetime_dtype()),
         ]);
 
         lf.collect()
@@ -700,14 +695,8 @@ impl MarketProfile for VolumeProfile {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(ProfileCol::WindowStart).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(ProfileCol::WindowEnd).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(ProfileCol::WindowStart).cast(utc_datetime_dtype()),
+            col(ProfileCol::WindowEnd).cast(utc_datetime_dtype()),
         ]);
 
         lf.collect()
@@ -869,6 +858,8 @@ impl From<TradesId> for MarketId {
 
 #[cfg(test)]
 mod test {
+    use polars::prelude::DataType;
+
     use super::*;
 
     /// Parse RFC3339 timestamp string to `DateTime`<Utc>.

@@ -1,14 +1,13 @@
 use std::sync::Arc;
 
 use polars::prelude::{
-    DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions, TimeUnit,
-    TimeZone, lit,
+    DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions, lit,
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
-    data::common::RiskMetricsConfig,
+    data::{common::RiskMetricsConfig, domain::utc_datetime_dtype},
     error::{ChapatyError, ChapatyResult, DataError},
     gym::trading::StateKind,
     report::{
@@ -284,6 +283,19 @@ impl Journal {
     /// [`PortfolioPerformanceCol::MaxRealizedDrawdownPct`]: crate::report::portfolio_performance::PortfolioPerformanceCol::MaxRealizedDrawdownPct
     /// [`PortfolioPerformanceCol::MaxRealizedDrawdownUsd`]: crate::report::portfolio_performance::PortfolioPerformanceCol::MaxRealizedDrawdownUsd
     ///
+    /// The report is saved as `drawdowns`. Set a file stem to keep it apart
+    /// from other drawdown reports in the same directory. The stem replaces the
+    /// whole name.
+    ///
+    /// ```no_run
+    /// # use chapaty::prelude::*;
+    /// # fn export(journal: &Journal) -> ChapatyResult<()> {
+    /// let config = FileConfig::default().with_file_stem("journal_drawdowns");
+    /// journal.drawdowns()?.to_file_sync(&config)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// # Errors
     /// Returns an error if the portfolio values cannot be computed.
     pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
@@ -362,9 +374,7 @@ impl ToSchema for Journal {
                     | JournalCol::ExpectedProfitInTicks
                     | JournalCol::RealizedReturnInTicks => DataType::Int64,
 
-                    JournalCol::EntryTimestamp | JournalCol::ExitTimestamp => {
-                        DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-                    }
+                    JournalCol::EntryTimestamp | JournalCol::ExitTimestamp => utc_datetime_dtype(),
                 };
                 Field::new(col.into(), dtype)
             })

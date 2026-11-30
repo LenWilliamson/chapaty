@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use polars::{
-    datatypes::{TimeUnit, TimeZone},
-    prelude::{DataType, Expr, LazyFrame, NULL, Schema, SortMultipleOptions, col, lit, when},
+use polars::prelude::{
+    DataType, Expr, LazyFrame, NULL, Schema, SortMultipleOptions, col, lit, when,
 };
 
 use crate::{
-    data::domain::{SessionWindow, WindowKind},
+    data::domain::{SessionWindow, WindowKind, utc_datetime_dtype},
     error::{ChapatyError, ChapatyResult, DataError},
     transport::schema::CanonicalCol,
 };
@@ -126,10 +125,7 @@ impl IndicatorExprExt for Expr {
             .when(ts.clone().gt(lit(100_000_000_000_000_000_i64))) // > 10^17 -> Nanos
             .then(ts.clone() / lit(1000)) // Drop nano remainder by integer division
             .otherwise(ts) // Already Micros
-            .cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(TimeZone::UTC),
-            ))
+            .cast(utc_datetime_dtype())
     }
 }
 
@@ -202,10 +198,7 @@ mod tests {
     /// outside the window).
     fn session_dates(window: SessionWindow, ts_utc: &[i64]) -> Vec<Option<String>> {
         let series = Series::new(CanonicalCol::PointInTime.as_str().into(), ts_utc.to_vec())
-            .cast(&DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            ))
+            .cast(&utc_datetime_dtype())
             .expect("cast to datetime");
 
         let df = series

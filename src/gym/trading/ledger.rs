@@ -4,12 +4,15 @@ use chrono::{DateTime, Utc};
 use polars::{
     df,
     error::PolarsError,
-    prelude::{DataFrame, DataType, IntoLazy, SortMultipleOptions, TimeUnit, col},
+    prelude::{DataFrame, IntoLazy, SortMultipleOptions, col},
 };
 
 use crate::{
     data::{
-        domain::{DataBroker, Exchange, MarketKind, Price, Quantity, Symbol, Tick, TradeId},
+        domain::{
+            DataBroker, Exchange, MarketKind, Price, Quantity, Symbol, Tick, TradeId,
+            utc_datetime_dtype,
+        },
         episode::{Episode, EpisodeId},
         event::MarketId,
     },
@@ -233,12 +236,7 @@ impl Ledger {
         .map_err(polars_to_chapaty_error)?;
 
         df.lazy()
-            .with_column(
-                col(EquityCurveCol::Timestamp.to_string()).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
-            )
+            .with_column(col(EquityCurveCol::Timestamp.to_string()).cast(utc_datetime_dtype()))
             .sort(
                 [EquityCurveCol::Timestamp.to_string()],
                 SortMultipleOptions::default().with_maintain_order(false),
@@ -829,14 +827,8 @@ impl TryFrom<JournalSoA> for DataFrame {
 
         df.lazy()
             .with_columns([
-                col(JournalCol::EntryTimestamp).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
-                col(JournalCol::ExitTimestamp).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
+                col(JournalCol::EntryTimestamp).cast(utc_datetime_dtype()),
+                col(JournalCol::ExitTimestamp).cast(utc_datetime_dtype()),
             ])
             .sort(
                 [JournalCol::EntryTimestamp.as_str()],
@@ -2351,12 +2343,7 @@ mod test {
         .unwrap()
         .lazy()
         // Cast the raw micros back to the strict Datetime timezone required by the schema
-        .with_column(
-            col(EquityCurveCol::Timestamp.as_str()).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-        )
+        .with_column(col(EquityCurveCol::Timestamp.as_str()).cast(utc_datetime_dtype()))
         .collect()
         .unwrap();
 
@@ -2400,12 +2387,7 @@ mod test {
         .unwrap()
         .lazy()
         // Cast to match the strict schema requirements (Microseconds + UTC timezone)
-        .with_column(
-            col(EquityCurveCol::Timestamp.as_str()).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-        )
+        .with_column(col(EquityCurveCol::Timestamp.as_str()).cast(utc_datetime_dtype()))
         .collect()
         .unwrap();
 

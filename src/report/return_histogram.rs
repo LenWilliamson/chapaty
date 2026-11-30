@@ -242,23 +242,29 @@ fn convert_err(e: polars::error::PolarsError) -> ChapatyError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::grouped::GroupCol;
+    use crate::report::{grouped::GroupCol, test_support::load_journal_fixture};
 
     #[test]
-    fn test_histogram_of_empty_journal_keeps_its_columns() {
-        let ungrouped = Journal::default().return_histogram().unwrap();
-        let journal = Journal::default();
-        let grouped = journal
-            .group_by([GroupCol::Symbol])
-            .return_histogram()
-            .unwrap();
+    fn test_histogram_has_the_columns_of_its_schema() {
+        let filled = load_journal_fixture().return_histogram().unwrap();
+        let empty = Journal::default().return_histogram().unwrap();
 
-        assert_eq!(ungrouped.as_df().height(), 0);
-        assert_eq!(ungrouped.as_df().schema(), &ReturnHistogram::to_schema());
-        // Grouped, the key comes before the report columns.
-        let mut columns = vec![GroupCol::Symbol.as_str()];
-        columns.extend(ReturnHistogramCol::iter().map(<&str>::from));
-        assert_eq!(grouped.as_df().height(), 0);
-        assert_eq!(grouped.as_df().get_column_names(), columns);
+        assert_eq!(filled.as_df().schema(), &ReturnHistogram::to_schema());
+        assert_eq!(empty.as_df().schema(), &ReturnHistogram::to_schema());
+        assert_eq!(empty.as_df().height(), 0);
+        assert_eq!(filled.base_name(), "return_histogram");
+    }
+
+    #[test]
+    fn test_grouped_histogram_of_empty_journal_keeps_its_columns() {
+        let filled = load_journal_fixture();
+        let empty = Journal::default();
+        let keys = [GroupCol::Symbol, GroupCol::ExitYear];
+
+        let filled = filled.group_by(keys).return_histogram().unwrap();
+        let empty = empty.group_by(keys).return_histogram().unwrap();
+
+        assert_eq!(empty.as_df().height(), 0);
+        assert_eq!(empty.as_df().schema(), filled.as_df().schema());
     }
 }

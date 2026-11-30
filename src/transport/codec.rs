@@ -1,10 +1,11 @@
 use polars::{
     frame::DataFrame,
-    prelude::{DataType, IntoLazy, LazyFrame, Schema, TimeUnit, col, df},
+    prelude::{IntoLazy, LazyFrame, Schema, col, df},
 };
 use prost_types::Timestamp;
 
 use crate::{
+    data::domain::utc_datetime_dtype,
     error::{ChapatyError, ChapatyResult, DataError},
     generated::chapaty::bq_exporter::v1::{
         EconomicCalendarResponse, OhlcvFutureResponse, OhlcvSpotResponse, TpoFutureResponse,
@@ -85,10 +86,7 @@ impl ProtoBatch for EconomicCalendarResponse {
 
         let lf = df
             .lazy()
-            .with_column(col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )));
+            .with_column(col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()));
 
         Ok(lf)
     }
@@ -138,14 +136,8 @@ impl ProtoBatch for OhlcvFutureResponse {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+            col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()),
         ]);
 
         Ok(lf)
@@ -208,14 +200,8 @@ impl ProtoBatch for OhlcvSpotResponse {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+            col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()),
         ]);
 
         Ok(lf)
@@ -264,10 +250,7 @@ impl ProtoBatch for TradesSpotResponse {
 
         let lf = df
             .lazy()
-            .with_column(col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )));
+            .with_column(col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()));
 
         Ok(lf)
     }
@@ -308,14 +291,8 @@ impl ProtoBatch for TpoFutureResponse {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+            col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()),
         ]);
 
         Ok(lf)
@@ -357,14 +334,8 @@ impl ProtoBatch for TpoSpotResponse {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+            col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()),
         ]);
 
         Ok(lf)
@@ -430,14 +401,8 @@ impl ProtoBatch for VolumeProfileSpotResponse {
         .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         let lf = df.lazy().with_columns([
-            col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-            col(CanonicalCol::PointInTime).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
+            col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+            col(CanonicalCol::PointInTime).cast(utc_datetime_dtype()),
         ]);
 
         Ok(lf)

@@ -2,7 +2,7 @@ use std::{cmp::Ordering, fmt, str::FromStr};
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
-use polars::prelude::{Expr, col, lit};
+use polars::prelude::{DataType, Expr, TimeUnit, TimeZone, col, lit};
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, Display, EnumIter, IntoStaticStr};
 use strum_macros::EnumString;
@@ -17,6 +17,19 @@ use crate::{
     },
     transport::schema::CanonicalCol,
 };
+
+// ================================================================================================
+// Time
+// ================================================================================================
+
+/// The unit of every timestamp and duration column.
+pub const TIME_UNIT: TimeUnit = TimeUnit::Microseconds;
+
+/// The Polars type of every timestamp column: UTC, in [`TIME_UNIT`].
+#[must_use]
+pub const fn utc_datetime_dtype() -> DataType {
+    DataType::Datetime(TIME_UNIT, Some(TimeZone::UTC))
+}
 
 // ================================================================================================
 // Domain Strong Types (NewTypes)

@@ -329,12 +329,15 @@ impl GroupCol {
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
-    use polars::prelude::{DataFrame, DataType, StrptimeOptions, TimeUnit, TimeZone, df, len, lit};
+    use polars::prelude::{DataFrame, StrptimeOptions, TimeZone, df, len, lit};
     use strum::IntoEnumIterator;
 
     use super::*;
     use crate::{
-        data::common::RiskMetricsConfig,
+        data::{
+            common::RiskMetricsConfig,
+            domain::{TIME_UNIT, utc_datetime_dtype},
+        },
         report::{
             cumulative_returns::CumulativeReturnCol, journal::JournalExprExt,
             portfolio_performance::PortfolioPerformanceCol, test_support::load_journal_fixture,
@@ -365,7 +368,7 @@ mod tests {
         let df = df
             .lazy()
             .with_column(col("entry_timestamp").str().to_datetime(
-                Some(TimeUnit::Microseconds),
+                Some(TIME_UNIT),
                 Some(TimeZone::UTC),
                 StrptimeOptions::default(),
                 lit("raise"),
@@ -916,12 +919,11 @@ mod tests {
         ]
         .unwrap();
 
-        let utc_micros = DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC));
         let df = df
             .lazy()
             .with_columns([
-                col(JournalCol::EntryTimestamp).cast(utc_micros.clone()),
-                col(JournalCol::ExitTimestamp).cast(utc_micros),
+                col(JournalCol::EntryTimestamp).cast(utc_datetime_dtype()),
+                col(JournalCol::ExitTimestamp).cast(utc_datetime_dtype()),
             ])
             .collect()
             .unwrap();

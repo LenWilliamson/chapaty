@@ -249,7 +249,7 @@ impl Environment {
     /// Returns an error if ledger extraction or report construction fails.
     pub fn equity_curve_report(&self) -> ChapatyResult<EquityCurveReport> {
         let df = self.ledger.equity_curve_df()?;
-        EquityCurveReport::new(&df)
+        EquityCurveReport::new(&df, self.risk_metrics_cfg)
     }
 }
 
