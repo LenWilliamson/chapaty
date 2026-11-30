@@ -16,7 +16,7 @@ use crate::{
         cumulative_returns::{
             cumulative_realized_return_usd_expr, peak_cumulative_return_usd_expr,
         },
-        grouped::GroupedJournal,
+        grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         journal::{ExprDefineExt, Journal, JournalCol, JournalExprExt},
         polars_ext::{ExprExt, polars_to_chapaty_error},
@@ -147,7 +147,12 @@ impl TryFrom<&GroupedJournal<'_>> for PortfolioPerformance {
 
     fn try_from(gj: &GroupedJournal) -> ChapatyResult<Self> {
         let cfg = gj.source().risk_metrics_config();
-        let df = gj.lazy().agg(exprs(cfg)).collect().map_err(convert_err)?;
+        let df = gj
+            .lazy_group_by_stable()
+            .agg(exprs(cfg))
+            .sort_by_group_keys(&gj.key_cols())
+            .collect()
+            .map_err(convert_err)?;
 
         Ok(Self { df })
     }
@@ -799,7 +804,7 @@ fn n_trades_per_year_expr() -> Expr {
     let duration_years = duration_sec.cast(DataType::Float64) / lit(seconds_in_year);
 
     // Total trades / duration = trades per year
-    executed_trade_count_expr(JournalCol::TradeState).cast(DataType::Float64) / duration_years
+    executed_trade_count_expr().cast(DataType::Float64) / duration_years
 }
 
 fn n_trades_per_year_sqrt_expr() -> Expr {

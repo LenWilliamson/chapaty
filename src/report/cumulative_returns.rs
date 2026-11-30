@@ -13,7 +13,7 @@ use strum::{Display, EnumCount, EnumIter, EnumString, IntoEnumIterator, IntoStat
 use crate::{
     error::{ChapatyError, ChapatyResult},
     report::{
-        grouped::GroupedJournal,
+        grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         journal::{ExprDefineExt, Journal, JournalCol, JournalExprExt},
         polars_ext::{ExprExt, polars_to_chapaty_error},
@@ -119,12 +119,9 @@ impl TryFrom<&GroupedJournal<'_>> for CumulativeReturns {
         // One query for all groups. The aggregation keeps one list of rows per
         // group, and explode turns those lists back into one row per trade.
         let df = gj
-            .source()
-            .as_df()
-            .clone()
-            .lazy()
+            .lazy_with_key_cols()
             .filter(col(JournalCol::TradeState).trade_executed())
-            .group_by_stable(gj.key_exprs())
+            .group_by_stable(gj.key_cols())
             .agg(exprs(init_val))
             .explode(
                 cols(report_cols),
@@ -133,6 +130,7 @@ impl TryFrom<&GroupedJournal<'_>> for CumulativeReturns {
                     keep_nulls: true,
                 },
             )
+            .sort_by_group_keys(&gj.key_cols())
             .collect()
             .map_err(convert_err)?;
 

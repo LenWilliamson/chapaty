@@ -1,13 +1,19 @@
-use polars::prelude::{Expr, IntoLazy, LazyGroupBy, PlSmallStr, col};
+use polars::prelude::{
+    Expr, IntoLazy, LazyFrame, LazyGroupBy, PlSmallStr, SortMultipleOptions, col,
+};
 use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
     error::ChapatyResult,
     report::{
         cumulative_returns::CumulativeReturns,
-        io::Report,
+        daily_returns::DailyReturns,
+        drawdown::Drawdowns,
+        io::{Report, ToSchema},
         journal::{Journal, JournalCol},
+        monthly_returns::MonthlyReturns,
         portfolio_performance::PortfolioPerformance,
+        return_histogram::ReturnHistogram,
         selection::Selection,
         trade_statistics::TradeStatistics,
     },
@@ -21,19 +27,6 @@ pub struct GroupedJournal<'a> {
 }
 
 impl GroupedJournal<'_> {
-    /// Access raw Polars lazy API for custom queries.
-    ///
-    /// Groups come out in order of first appearance, and rows keep the
-    /// journal order (by entry time) within each group.
-    #[must_use]
-    pub fn lazy(&self) -> LazyGroupBy {
-        self.journal
-            .as_df()
-            .clone()
-            .lazy()
-            .group_by_stable(self.key_exprs())
-    }
-
     /// Computes grouped cumulative-return reports.
     ///
     /// # Errors
@@ -66,6 +59,38 @@ impl GroupedJournal<'_> {
         self.try_into()
     }
 
+    /// Computes grouped daily-return reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to daily returns fails.
+    pub fn daily_returns(&self) -> ChapatyResult<DailyReturns> {
+        self.try_into()
+    }
+
+    /// Computes grouped monthly-return reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to monthly returns fails.
+    pub fn monthly_returns(&self) -> ChapatyResult<MonthlyReturns> {
+        self.try_into()
+    }
+
+    /// Computes grouped return-histogram reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to a return histogram fails.
+    pub fn return_histogram(&self) -> ChapatyResult<ReturnHistogram> {
+        self.try_into()
+    }
+
+    /// Computes grouped drawdown reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to drawdowns fails.
+    pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
+        self.try_into()
+    }
+
     #[must_use]
     pub const fn source(&self) -> &Journal {
         self.journal
@@ -74,6 +99,40 @@ impl GroupedJournal<'_> {
     #[must_use]
     pub fn group_criteria(&self) -> &[GroupCol] {
         &self.group_keys
+    }
+
+    /// The journal rows grouped by the keys, to aggregate each group.
+    ///
+    /// Groups come out in order of first appearance, and rows keep the
+    /// journal order (by entry time) within each group.
+    #[must_use]
+    pub fn lazy_group_by_stable(&self) -> LazyGroupBy {
+        self.journal
+            .as_df()
+            .clone()
+            .lazy()
+            .group_by_stable(self.key_exprs())
+    }
+
+    /// The journal rows, not grouped, with one column added per key.
+    ///
+    /// Use it to filter, join or rank rows before grouping. [`Self::key_cols`]
+    /// refers to the added columns. A key is null where the journal value it
+    /// comes from is null, such as `__exit_year` for a trade without an exit
+    /// time.
+    pub fn lazy_with_key_cols(&self) -> LazyFrame {
+        self.journal
+            .as_df()
+            .clone()
+            .lazy()
+            .with_columns(self.key_exprs())
+    }
+
+    /// The key columns of [`Self::lazy_with_key_cols`], in the order of the
+    /// group criteria.
+    #[must_use]
+    pub fn key_cols(&self) -> Vec<Expr> {
+        self.group_keys.iter().map(|key| col(key.name())).collect()
     }
 }
 
@@ -84,10 +143,54 @@ impl<'a> GroupedJournal<'a> {
             group_keys: keys.into_iter().collect(),
         }
     }
+}
 
-    /// The group keys as expressions, virtual time columns included.
-    pub(crate) fn key_exprs(&self) -> Vec<Expr> {
+impl GroupedJournal<'_> {
+    /// Computes the key columns from the journal columns, virtual time columns
+    /// included.
+    fn key_exprs(&self) -> Vec<Expr> {
         self.group_keys.iter().map(GroupCol::as_expr).collect()
+    }
+}
+
+/// Every grouped report orders its groups the same way.
+pub(crate) trait GroupedFrameExt: Sized {
+    /// Sorts the rows by `group_keys`, smallest first and nulls last. The rows
+    /// of one group keep their order. Without keys, nothing changes.
+    fn sort_by_group_keys(self, group_keys: &[Expr]) -> Self;
+
+    /// Selects the group keys first, then every column of the report `R` in
+    /// schema order, cast to its type. Without keys, only the report columns.
+    fn select_report_cols<R: ToSchema>(self, group_keys: &[Expr]) -> Self;
+}
+
+impl GroupedFrameExt for LazyFrame {
+    fn select_report_cols<R: ToSchema>(self, group_keys: &[Expr]) -> Self {
+        let report_cols = R::to_schema()
+            .iter()
+            .map(|(name, dtype)| col(name.clone()).cast(dtype.clone()))
+            .collect::<Vec<_>>();
+
+        self.select(
+            group_keys
+                .iter()
+                .cloned()
+                .chain(report_cols)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn sort_by_group_keys(self, group_keys: &[Expr]) -> Self {
+        if group_keys.is_empty() {
+            return self;
+        }
+
+        self.sort_by_exprs(
+            group_keys,
+            SortMultipleOptions::default()
+                .with_maintain_order(true)
+                .with_nulls_last(true),
+        )
     }
 }
 
@@ -279,7 +382,7 @@ mod tests {
 
         // 3. Execute the grouping: one row per group, with the group height
         let groups = grouped
-            .lazy()
+            .lazy_group_by_stable()
             .agg([len().alias("height")])
             .collect()
             .expect("grouping failed");
@@ -527,8 +630,7 @@ mod tests {
                 .map(CumulativeReturnCol::as_str)
                 .collect::<Vec<_>>();
 
-            // Cumulative returns only cover executed trades. Groups appear in
-            // the order of their first executed trade, and groups without
+            // Cumulative returns only cover executed trades, so groups without
             // executed trades have no rows. Walk the grouped output with a
             // running offset.
             let executed = executed_only(&journal);
@@ -591,8 +693,8 @@ mod tests {
         }
     }
 
-    /// Splits the journal into one journal per group, in order of first
-    /// appearance, together with the group's key values.
+    /// Splits the journal into one journal per group, in the order of the
+    /// group keys with nulls last, together with the group's key values.
     fn journal_per_group(journal: &Journal, keys: &[GroupCol]) -> Vec<(DataFrame, Journal)> {
         let key_names = keys.iter().map(GroupCol::as_str).collect::<Vec<_>>();
         let enriched = journal
@@ -600,6 +702,12 @@ mod tests {
             .clone()
             .lazy()
             .with_columns(keys.iter().map(GroupCol::as_expr).collect::<Vec<_>>())
+            .sort(
+                key_names.clone(),
+                SortMultipleOptions::default()
+                    .with_maintain_order(true)
+                    .with_nulls_last(true),
+            )
             .collect()
             .unwrap();
 

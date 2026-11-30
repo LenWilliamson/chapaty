@@ -12,11 +12,12 @@ use crate::{
     error::{ChapatyError, ChapatyResult, DataError},
     gym::trading::StateKind,
     report::{
-        calendar_returns::{DailyReturns, MonthlyReturns},
         cumulative_returns::CumulativeReturns,
+        daily_returns::DailyReturns,
         drawdown::Drawdowns,
         grouped::{GroupCol, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
+        monthly_returns::MonthlyReturns,
         portfolio_performance::PortfolioPerformance,
         return_histogram::ReturnHistogram,
         selection::Selection,

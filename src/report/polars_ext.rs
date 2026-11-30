@@ -1,10 +1,19 @@
 use polars::prelude::{
     Column, DataFrame, DataType, Expr, Field, IntoColumn, IntoSeries, JsonFormat, JsonWriter,
-    LazyFrame, PolarsResult, SchemaRef, SerWriter, StringChunked, TimeUnit, col, lit, when,
+    LazyFrame, PolarsResult, QuantileMethod, SchemaRef, SerWriter, StringChunked, TimeUnit, col,
+    lit, when,
 };
 use serde_json::Value;
 
 use crate::error::{ChapatyError, ChapatyResult, DataError, IoError};
+
+/// A column with the same value in every row, so all rows form one group.
+/// Grouping, joins and window functions then always have a key, with or
+/// without group keys.
+///
+/// Temporary columns start with `_`. The prefix `__` is reserved for group
+/// keys.
+pub(super) const DEFAULT_GROUP_COL: &str = "_default_group";
 
 #[expect(
     clippy::needless_pass_by_value,
@@ -14,6 +23,15 @@ pub(super) fn polars_to_chapaty_error(report: &str, e: polars::error::PolarsErro
     ChapatyError::Data(DataError::DataFrame(format!(
         "Error while building {report} from journal DataFrame: {e}"
     )))
+}
+
+/// The group keys followed by [`DEFAULT_GROUP_COL`].
+pub(super) fn keys_with_default_group(group_keys: &[Expr]) -> Vec<Expr> {
+    group_keys
+        .iter()
+        .cloned()
+        .chain([col(DEFAULT_GROUP_COL)])
+        .collect()
 }
 
 pub trait ExprExt {
@@ -32,6 +50,13 @@ pub trait ExprExt {
     /// Formats a Duration column into a human-readable string (e.g., "2h 30m").
     /// Returns null if the duration is negative or null.
     fn human_duration(self) -> Expr;
+
+    /// Trims both tails: removes about the lowest and the highest `proportion`
+    /// of the values, such as `0.02` for 2% per side.
+    ///
+    /// The number of values removed per side is rounded down, so a few values
+    /// stay complete. `proportion` must be below `0.5`.
+    fn trim_tails(self, proportion: f64) -> Expr;
 }
 
 impl ExprExt for Expr {
@@ -49,6 +74,19 @@ impl ExprExt for Expr {
                 dtype: DataType::String,
             })
         })
+    }
+
+    fn trim_tails(self, proportion: f64) -> Expr {
+        // `Lower` and `Higher` round towards keeping a value.
+        let low = self
+            .clone()
+            .quantile(lit(proportion), QuantileMethod::Lower);
+        let high = self
+            .clone()
+            .quantile(lit(1.0 - proportion), QuantileMethod::Higher);
+
+        self.clone()
+            .filter(self.clone().gt_eq(low).and(self.lt_eq(high)))
     }
 }
 
@@ -103,6 +141,10 @@ impl DataFrameExt for DataFrame {
 pub trait LazyFrameExt {
     #[must_use]
     fn with_human_durations(self, schema: SchemaRef) -> Self;
+
+    /// Adds [`DEFAULT_GROUP_COL`].
+    #[must_use]
+    fn with_default_group(self) -> Self;
 }
 
 impl LazyFrameExt for LazyFrame {
@@ -123,6 +165,10 @@ impl LazyFrameExt for LazyFrame {
         }
 
         self.with_columns(duration_exprs)
+    }
+
+    fn with_default_group(self) -> Self {
+        self.with_column(lit(true).alias(DEFAULT_GROUP_COL))
     }
 }
 
@@ -156,4 +202,40 @@ fn fmt_duration_udf(c: Column) -> PolarsResult<Column> {
         .into_series()
         .into_column();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use polars::{df, prelude::IntoLazy};
+
+    use super::*;
+
+    fn trimmed(count: i32, proportion: f64) -> Vec<i32> {
+        // Largest first, so the order of the values is checked too.
+        let values = (1..=count).rev().collect::<Vec<_>>();
+        df!["values" => values]
+            .unwrap()
+            .lazy()
+            .select([col("values").trim_tails(proportion)])
+            .collect()
+            .unwrap()
+            .column("values")
+            .unwrap()
+            .i32()
+            .unwrap()
+            .into_no_null_iter()
+            .collect()
+    }
+
+    #[test]
+    fn test_trim_tails_removes_the_same_share_from_both_ends() {
+        assert_eq!(trimmed(101, 0.02), (3..=99).rev().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_trim_tails_rounds_towards_keeping_values() {
+        // 2% of the 49 steps between 50 values is less than one value.
+        assert_eq!(trimmed(50, 0.02).len(), 50);
+        assert_eq!(trimmed(51, 0.02).len(), 49);
+    }
 }
