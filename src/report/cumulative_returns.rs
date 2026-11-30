@@ -202,7 +202,7 @@ fn last_peak_timestamp_expr(initial_value: u32) -> Expr {
     // high, the high is the initial capital, held since the first entry.
     peak_ts
         .fill_null_with_strategy(FillNullStrategy::Forward(None))
-        .fill_null(col(JournalCol::EntryTimestamp).first())
+        .fill_null(col(JournalCol::EntryTimestamp).min())
 }
 
 // ================================================================================================
@@ -361,7 +361,7 @@ mod tests {
     use strum::IntoEnumIterator;
 
     use super::*;
-    use crate::{data::common::RiskMetricsConfig, report::test_support::load_journal_fixture};
+    use crate::report::test_support::load_journal_fixture;
 
     // ========================================================================
     // Test: Journal to CumulativeReturns Conversion
@@ -554,9 +554,7 @@ mod tests {
 
     #[test]
     fn test_empty_journal() {
-        let empty_df = DataFrame::empty_with_schema(&Journal::to_schema());
-        let journal = Journal::new(&empty_df, RiskMetricsConfig::default())
-            .expect("Failed to create empty Journal");
+        let journal = Journal::default();
 
         let result = CumulativeReturns::try_from(&journal);
         assert!(result.is_ok(), "Should handle empty Journal");

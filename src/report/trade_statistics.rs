@@ -257,24 +257,22 @@ pub(super) fn executed_trade_count_expr() -> Expr {
 // ================================================================================================
 
 fn max_consecutive_wins_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_executed().and(is_win(return_col));
+    let predicate = is_win(return_col).filter(is_executed());
     max_consecutive_streak_expr(predicate)
 }
 
 fn max_consecutive_losses_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_executed().and(is_loss(return_col));
+    let predicate = is_loss(return_col).filter(is_executed());
     max_consecutive_streak_expr(predicate)
 }
 
 fn max_consecutive_unrealized_wins_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_state(StateKind::Active).and(is_win(return_col));
-
+    let predicate = is_win(return_col).filter(is_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
 fn max_consecutive_unrealized_losses_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_state(StateKind::Active).and(is_loss(return_col));
-
+    let predicate = is_loss(return_col).filter(is_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
@@ -429,7 +427,7 @@ fn is_loss(return_col: JournalCol) -> Expr {
 /// that count, and the current streak is the count since the last `false`.
 /// It uses only running sums and a forward fill, so it works both on a whole
 /// journal and per group inside `group_by().agg()`, where window functions
-/// are not allowed.
+/// are not allowed. An empty predicate has a streak of 0.
 fn max_consecutive_streak_expr(predicate: Expr) -> Expr {
     let run_total = predicate.clone().cast(DataType::UInt32).cum_sum(false);
     let total_at_last_break = when(predicate.not())
@@ -438,7 +436,7 @@ fn max_consecutive_streak_expr(predicate: Expr) -> Expr {
         .fill_null_with_strategy(FillNullStrategy::Forward(None))
         .fill_null(lit(0));
 
-    (run_total - total_at_last_break).max()
+    (run_total - total_at_last_break).max().fill_null(lit(0))
 }
 
 /// Returns the trade duration as a Polars `Duration(Microseconds)` column.
@@ -566,7 +564,7 @@ mod tests {
     use polars::prelude::SchemaExt;
 
     use super::*;
-    use crate::{data::common::RiskMetricsConfig, report::test_support::load_journal_fixture};
+    use crate::report::test_support::load_journal_fixture;
 
     // ========================================================================
     // Test: Journal to TradeStatistics Conversion
@@ -746,7 +744,7 @@ mod tests {
     #[test]
     fn test_max_consecutive_streak_expr_matches_hand_count() {
         // (pattern, longest run of `true`)
-        let cases: [(&[bool], u32); 7] = [
+        let cases: [(&[bool], u32); 8] = [
             (
                 &[true, true, false, true, true, true, false, false, true],
                 3,
@@ -755,6 +753,7 @@ mod tests {
             (&[true, true, true, true], 4),
             (&[true], 1),
             (&[false], 0),
+            (&[], 0),
             (&[true, false, true, false, true], 1),
             (&[false, true, true, false, true, true, true], 3),
         ];
@@ -1180,9 +1179,7 @@ mod tests {
 
     #[test]
     fn test_empty_journal() {
-        let empty_df = DataFrame::empty_with_schema(&Journal::to_schema());
-        let journal = Journal::new(&empty_df, RiskMetricsConfig::default())
-            .expect("Failed to create empty Journal");
+        let journal = Journal::default();
 
         let result = TradeStatistics::try_from(&journal);
         assert!(result.is_ok(), "Should handle empty Journal");

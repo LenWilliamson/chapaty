@@ -49,7 +49,7 @@ use crate::{
 #[strum(serialize_all = "snake_case")]
 pub enum JournalCol {
     // === Identifiers ===
-    /// Row identifier for the journal entry (globally unique per row).
+    /// Unique identifier of the row, set by the [`Journal`].
     RowId,
     /// Identifier for the episode this trade occurred in.
     EpisodeId,
@@ -187,7 +187,9 @@ impl JournalCol {
 
 /// The trade journal of a backtest, with one row per trade.
 ///
-/// Rows are always sorted by entry time, oldest first.
+/// Rows are always sorted by exit time, oldest first, which is the order in
+/// which profits and losses are realized. Trades that exit at the same time are
+/// sorted by entry time. Trades without an exit time come last.
 #[derive(Debug, Clone)]
 pub struct Journal {
     df: DataFrame,
@@ -315,12 +317,20 @@ impl Journal {
 }
 
 impl Journal {
+    /// A journal of the trades in `df`, which has every journal column except
+    /// [`JournalCol::RowId`]. The rows are sorted and then numbered.
     pub(crate) fn new(df: &DataFrame, config: RiskMetricsConfig) -> ChapatyResult<Self> {
         let sorted_df = df
             .sort(
-                [JournalCol::EntryTimestamp.as_str()],
-                SortMultipleOptions::default(),
+                [
+                    JournalCol::ExitTimestamp.as_str(),
+                    JournalCol::EntryTimestamp.as_str(),
+                ],
+                SortMultipleOptions::default()
+                    .with_nulls_last(true)
+                    .with_maintain_order(true),
             )
+            .and_then(|sorted| sorted.with_row_index(JournalCol::RowId.into(), None))
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
         Ok(Self {
@@ -423,7 +433,10 @@ impl JournalExprExt for Expr {
 
 #[cfg(test)]
 mod test {
-    use polars::prelude::{IntoLazy, col};
+    use polars::{
+        df,
+        prelude::{IntoLazy, col},
+    };
 
     use super::*;
     use crate::report::test_support::load_journal_fixture;
@@ -488,5 +501,30 @@ mod test {
                 "Found unexecuted state in filtered results: {state}"
             );
         }
+    }
+
+    #[test]
+    fn test_journal_is_sorted_by_exit_then_entry_time_and_then_numbered() {
+        // Trade 2 exits before trade 1. Trades 3 and 4 exit together. Trade 5
+        // is still open.
+        let trades = df![
+            JournalCol::TradeId.as_str() => [5_i64, 4, 3, 2, 1],
+            JournalCol::EntryTimestamp.as_str() => [0_i64, 4, 3, 2, 1],
+            JournalCol::ExitTimestamp.as_str() => [None, Some(9_i64), Some(9), Some(5), Some(8)],
+        ]
+        .unwrap();
+
+        let journal = Journal::new(&trades, RiskMetricsConfig::default()).unwrap();
+
+        let sorted = journal
+            .as_df()
+            .select([JournalCol::RowId.as_str(), JournalCol::TradeId.as_str()])
+            .unwrap();
+        let expected = df![
+            JournalCol::RowId.as_str() => [0_u32, 1, 2, 3, 4],
+            JournalCol::TradeId.as_str() => [2_i64, 1, 3, 4, 5],
+        ]
+        .unwrap();
+        assert_eq!(sorted, expected);
     }
 }

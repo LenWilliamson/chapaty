@@ -1,6 +1,6 @@
 [
   {
-    "row_id": 1,
+    "row_id": 0,
     "episode_id": 1,
     "trade_id": 1,
     "trade_state": "closed",
@@ -28,7 +28,7 @@
     "realized_return_dollars": -1000.0
   },
   {
-    "row_id": 2,
+    "row_id": 1,
     "episode_id": 2,
     "trade_id": 1,
     "trade_state": "closed",
@@ -56,7 +56,7 @@
     "realized_return_dollars": -500.0
   },
   {
-    "row_id": 3,
+    "row_id": 2,
     "episode_id": 3,
     "trade_id": 1,
     "trade_state": "closed",
@@ -84,7 +84,7 @@
     "realized_return_dollars": 0.0
   },
   {
-    "row_id": 4,
+    "row_id": 3,
     "episode_id": 3,
     "trade_id": 2,
     "trade_state": "closed",
@@ -112,7 +112,7 @@
     "realized_return_dollars": 2000.0
   },
   {
-    "row_id": 5,
+    "row_id": 4,
     "episode_id": 4,
     "trade_id": 1,
     "trade_state": "closed",
@@ -138,6 +138,34 @@
     "exit_reason": "take_profit",
     "realized_return_in_ticks": 100,
     "realized_return_dollars": 500.0
+  },
+  {
+    "row_id": 5,
+    "episode_id": 7,
+    "trade_id": 1,
+    "trade_state": "canceled",
+    "agent_id": "agent_b",
+    "agent_uid": 0,
+    "data_broker": "binance",
+    "exchange": "binance",
+    "symbol": "eth-usdt",
+    "market_kind": "spot",
+    "trade_kind": "long",
+    "entry_price": 4000.0,
+    "stop_loss_price": 3900.0,
+    "take_profit_price": 4200.0,
+    "quantity": 5.0,
+    "expected_loss_in_ticks": 100,
+    "expected_profit_in_ticks": 200,
+    "expected_loss_dollars": 500.0,
+    "expected_profit_dollars": 1000.0,
+    "risk_reward_ratio": 2.0,
+    "entry_timestamp": "2026-06-02T10:00:00+00:00",
+    "exit_timestamp": "2026-06-02T10:05:00+00:00",
+    "exit_price": null,
+    "exit_reason": "canceled",
+    "realized_return_in_ticks": 0,
+    "realized_return_dollars": 0.0
   },
   {
     "row_id": 6,
@@ -192,34 +220,6 @@
     "exit_timestamp": null,
     "exit_price": null,
     "exit_reason": null,
-    "realized_return_in_ticks": 0,
-    "realized_return_dollars": 0.0
-  },
-  {
-    "row_id": 8,
-    "episode_id": 7,
-    "trade_id": 1,
-    "trade_state": "canceled",
-    "agent_id": "agent_b",
-    "agent_uid": 0,
-    "data_broker": "binance",
-    "exchange": "binance",
-    "symbol": "eth-usdt",
-    "market_kind": "spot",
-    "trade_kind": "long",
-    "entry_price": 4000.0,
-    "stop_loss_price": 3900.0,
-    "take_profit_price": 4200.0,
-    "quantity": 5.0,
-    "expected_loss_in_ticks": 100,
-    "expected_profit_in_ticks": 200,
-    "expected_loss_dollars": 500.0,
-    "expected_profit_dollars": 1000.0,
-    "risk_reward_ratio": 2.0,
-    "entry_timestamp": "2026-06-02T10:00:00+00:00",
-    "exit_timestamp": "2026-06-02T10:05:00+00:00",
-    "exit_price": null,
-    "exit_reason": "canceled",
     "realized_return_in_ticks": 0,
     "realized_return_dollars": 0.0
   }

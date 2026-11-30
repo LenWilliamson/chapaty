@@ -1583,9 +1583,7 @@ mod tests {
 
     #[test]
     fn test_empty_journal() {
-        let empty_df = DataFrame::empty_with_schema(&Journal::to_schema());
-        let journal = Journal::new(&empty_df, RiskMetricsConfig::default())
-            .expect("Failed to create empty Journal");
+        let journal = Journal::default();
 
         let result = PortfolioPerformance::try_from(&journal);
         assert!(result.is_ok(), "Should handle empty Journal");
