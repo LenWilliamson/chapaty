@@ -259,7 +259,7 @@ mod tests {
     fn test_grouped_histogram_of_empty_journal_keeps_its_columns() {
         let filled = load_journal_fixture();
         let empty = Journal::default();
-        let keys = [GroupCol::Symbol, GroupCol::ExitYear];
+        let keys = [GroupCol::Symbol, GroupCol::ValuationYear];
 
         let filled = filled.group_by(keys).return_histogram().unwrap();
         let empty = empty.group_by(keys).return_histogram().unwrap();

@@ -118,8 +118,8 @@ impl GroupedJournal<'_> {
     ///
     /// Use it to filter, join or rank rows before grouping. [`Self::key_cols`]
     /// refers to the added columns. A key is null where the journal value it
-    /// comes from is null, such as `__exit_year` for a trade without an exit
-    /// time.
+    /// comes from is null, such as `__valuation_year` for a trade that was
+    /// never entered.
     pub fn lazy_with_key_cols(&self) -> LazyFrame {
         self.journal
             .as_df()
@@ -230,16 +230,16 @@ pub enum GroupCol {
     // === Timestamps ===
     /// The year when the trade was entered.
     EntryYear,
-    /// The year when the trade was exited.
-    ExitYear,
+    /// The year of the trade's valuation.
+    ValuationYear,
     /// The quarter when the trade was entered.
     EntryQuarter,
-    /// The quarter when the trade was exited.
-    ExitQuarter,
+    /// The quarter of the trade's valuation.
+    ValuationQuarter,
     /// The month when the trade was entered.
     EntryMonth,
-    /// The month when the trade was exited.
-    ExitMonth,
+    /// The month of the trade's valuation.
+    ValuationMonth,
 
     // === Realized outcomes ===
     /// The reason the trade was exited (e.g., `take_profit`, `stop_loss`).
@@ -268,7 +268,9 @@ impl From<GroupCol> for JournalCol {
             GroupCol::EntryYear | GroupCol::EntryQuarter | GroupCol::EntryMonth => {
                 Self::EntryTimestamp
             }
-            GroupCol::ExitYear | GroupCol::ExitQuarter | GroupCol::ExitMonth => Self::ExitTimestamp,
+            GroupCol::ValuationYear | GroupCol::ValuationQuarter | GroupCol::ValuationMonth => {
+                Self::ValuationTimestamp
+            }
 
             // === Realized outcomes ===
             GroupCol::ExitReason => Self::ExitReason,
@@ -317,9 +319,9 @@ impl GroupCol {
             | Self::ExitReason => col(source_col),
 
             // === Virtual Time Columns ===
-            Self::EntryYear | Self::ExitYear => col(source_col).dt().year(),
-            Self::EntryQuarter | Self::ExitQuarter => col(source_col).dt().quarter(),
-            Self::EntryMonth | Self::ExitMonth => col(source_col).dt().month(),
+            Self::EntryYear | Self::ValuationYear => col(source_col).dt().year(),
+            Self::EntryQuarter | Self::ValuationQuarter => col(source_col).dt().quarter(),
+            Self::EntryMonth | Self::ValuationMonth => col(source_col).dt().month(),
         };
 
         expr.alias(*self)
@@ -562,7 +564,7 @@ mod tests {
     fn test_grouped_reports_of_empty_journal_keep_their_columns() {
         let filled = load_journal_fixture();
         let empty = Journal::default();
-        let keys = [GroupCol::Symbol, GroupCol::ExitYear];
+        let keys = [GroupCol::Symbol, GroupCol::ValuationYear];
         let filled = filled.group_by(keys);
         let empty = empty.group_by(keys);
 

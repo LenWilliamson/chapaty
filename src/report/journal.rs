@@ -145,9 +145,9 @@ impl TryFrom<JournalCol> for GroupCol {
                     "Cannot convert JournalCol::EntryTimestamp to GroupCol: ambiguous mapping (could be EntryYear, EntryQuarter, or EntryMonth)".to_string()
                 ).into())
             }
-            JournalCol::ExitTimestamp => {
+            JournalCol::ValuationTimestamp => {
                 Err(DataError::UnexpectedEnumVariant(
-                    "Cannot convert JournalCol::ExitTimestamp to GroupCol: ambiguous mapping (could be ExitYear, ExitQuarter, or ExitMonth)".to_string()
+                    "Cannot convert JournalCol::ValuationTimestamp to GroupCol: ambiguous mapping (could be ValuationYear, ValuationQuarter, or ValuationMonth)".to_string()
                 ).into())
             }
             // === Realized outcomes ===
@@ -164,7 +164,7 @@ impl TryFrom<JournalCol> for GroupCol {
             | JournalCol::ExpectedLossDollars
             | JournalCol::ExpectedProfitDollars
             | JournalCol::RiskRewardRatio
-            | JournalCol::ValuationTimestamp
+            | JournalCol::ExitTimestamp
             | JournalCol::ExitPrice
             | JournalCol::RealizedReturnInTicks
             | JournalCol::RealizedReturnDollars => Err(DataError::UnexpectedEnumVariant(

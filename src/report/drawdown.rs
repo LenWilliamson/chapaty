@@ -405,7 +405,7 @@ mod tests {
     fn test_grouped_drawdowns_of_empty_journal_keep_their_columns() {
         let filled = load_journal_fixture();
         let empty = Journal::default();
-        let keys = [GroupCol::Symbol, GroupCol::ExitYear];
+        let keys = [GroupCol::Symbol, GroupCol::ValuationYear];
 
         let filled = filled.group_by(keys).drawdowns().unwrap();
         let empty = empty.group_by(keys).drawdowns().unwrap();
