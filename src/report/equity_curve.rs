@@ -1,8 +1,12 @@
 use std::sync::Arc;
 
-use polars::prelude::{
-    ClosedWindow, DataFrame, DataType, Duration, DynamicGroupOptions, Field, IntoLazy, PlSmallStr,
-    Schema, SchemaRef, SortMultipleOptions, all, col,
+use chrono::{DateTime, NaiveDate};
+use polars::{
+    datatypes::TimeUnit,
+    prelude::{
+        ClosedWindow, DataFrame, DataType, Duration, DynamicGroupOptions, Field, IntoLazy,
+        PlSmallStr, Schema, SchemaRef, SortMultipleOptions, all, col,
+    },
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
@@ -103,6 +107,18 @@ impl EquityCurveReport {
         self.try_into()
     }
 
+    /// The UTC day of the first row, or `None` if the curve is empty.
+    #[must_use]
+    pub fn first_date(&self) -> Option<NaiveDate> {
+        self.date_at(0)
+    }
+
+    /// The UTC day of the last row, or `None` if the curve is empty.
+    #[must_use]
+    pub fn last_date(&self) -> Option<NaiveDate> {
+        self.date_at(self.df.height().checked_sub(1)?)
+    }
+
     #[must_use]
     pub const fn risk_metrics_config(&self) -> RiskMetricsConfig {
         self.risk_metrics_config
@@ -165,22 +181,6 @@ impl EquityCurveReport {
     }
 }
 
-impl ReportName for EquityCurveReport {
-    fn base_name(&self) -> String {
-        "equity_curve".into()
-    }
-}
-
-impl Report for EquityCurveReport {
-    fn as_df(&self) -> &DataFrame {
-        &self.df
-    }
-
-    fn as_df_mut(&mut self) -> &mut DataFrame {
-        &mut self.df
-    }
-}
-
 impl EquityCurveReport {
     /// An equity curve of the values in `df`, which has every equity curve
     /// column except [`EquityCurveCol::RowId`]. The rows are sorted by time,
@@ -198,6 +198,40 @@ impl EquityCurveReport {
             df: sorted_df,
             risk_metrics_config: config,
         })
+    }
+}
+
+impl EquityCurveReport {
+    /// The UTC day of the row at `index`. Rows are in time order.
+    fn date_at(&self, index: usize) -> Option<NaiveDate> {
+        if index >= self.df.height() {
+            return None;
+        }
+        let column = self.df.column(EquityCurveCol::Timestamp.as_str()).ok()?;
+        let ca = column.datetime().ok()?;
+        let raw: i64 = ca.phys.get(index)?;
+        let dt = match ca.time_unit() {
+            TimeUnit::Milliseconds => DateTime::from_timestamp_millis(raw)?,
+            TimeUnit::Microseconds => DateTime::from_timestamp_micros(raw)?,
+            TimeUnit::Nanoseconds => DateTime::from_timestamp_nanos(raw),
+        };
+        Some(dt.date_naive())
+    }
+}
+
+impl ReportName for EquityCurveReport {
+    fn base_name(&self) -> String {
+        "equity_curve".into()
+    }
+}
+
+impl Report for EquityCurveReport {
+    fn as_df(&self) -> &DataFrame {
+        &self.df
+    }
+
+    fn as_df_mut(&mut self) -> &mut DataFrame {
+        &mut self.df
     }
 }
 
@@ -512,6 +546,35 @@ mod test {
             .clone();
 
         assert_eq!(eod_df, expected_df, "Sparse data EOD aggregation failed");
+    }
+
+    #[test]
+    fn test_equity_curve_first_and_last_date() {
+        let input_df = format_mock_df(
+            df![
+                EquityCurveCol::EpisodeId => [0_u32, 0, 0],
+                EquityCurveCol::Timestamp => [
+                    ts_micros("2026-01-03T10:00:00Z"),
+                    ts_micros("2026-01-01T23:00:00Z"),
+                    ts_micros("2026-01-02T12:00:00Z"),
+                ],
+                EquityCurveCol::PortfolioValue => [1.0, 2.0, 3.0]
+            ]
+            .unwrap(),
+        );
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
+
+        assert_eq!(report.first_date(), NaiveDate::from_ymd_opt(2026, 1, 1));
+        assert_eq!(report.last_date(), NaiveDate::from_ymd_opt(2026, 1, 3));
+    }
+
+    #[test]
+    fn test_equity_curve_first_and_last_date_empty() {
+        let report = EquityCurveReport::default();
+
+        assert_eq!(report.first_date(), None);
+        assert_eq!(report.last_date(), None);
     }
 
     #[test]
