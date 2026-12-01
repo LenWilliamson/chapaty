@@ -16,7 +16,7 @@ use crate::{
     report::{
         grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
-        journal::{Journal, JournalCol},
+        journal::{Journal, JournalCol, JournalExprExt},
         polars_ext::{ExprExt, LazyFrameExt, keys_with_default_group, polars_to_chapaty_error},
     },
 };
@@ -197,7 +197,11 @@ impl HistogramFrameExt for LazyFrame {
     fn histogram(self, group_keys: &[Expr]) -> Self {
         let returns = col(JournalCol::RealizedReturnDollars);
         self.with_default_group()
-            .filter(is_state(StateKind::Closed).and(returns.clone().is_not_null()))
+            .filter(
+                col(JournalCol::TradeState)
+                    .trade_in_state(StateKind::Closed)
+                    .and(returns.clone().is_not_null()),
+            )
             .group_by_stable(keys_with_default_group(group_keys))
             .agg([
                 returns
@@ -229,10 +233,6 @@ impl HistogramFrameExt for LazyFrame {
             .sort_by_group_keys(group_keys)
             .select_report_cols::<ReturnHistogram>(group_keys)
     }
-}
-
-fn is_state(state: StateKind) -> Expr {
-    col(JournalCol::TradeState).eq(lit(state.as_str()))
 }
 
 fn convert_err(e: polars::error::PolarsError) -> ChapatyError {

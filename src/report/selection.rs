@@ -110,7 +110,7 @@ impl SelectionKind {
 
     /// Which journal rows qualify for this kind.
     fn predicate(self) -> Expr {
-        let closed = is_state(StateKind::Closed);
+        let closed = col(JournalCol::TradeState).trade_in_state(StateKind::Closed);
         let returns = col(JournalCol::RealizedReturnDollars);
 
         match self {
@@ -126,7 +126,7 @@ impl SelectionKind {
 
         match self {
             Self::Latest => {
-                let is_open = is_state(StateKind::Active);
+                let is_open = col(JournalCol::TradeState).trade_in_state(StateKind::Active);
                 // Open trades ignore the exit time, so the entry time decides.
                 let closed_exit = when(is_open.clone())
                     .then(lit(NULL))
@@ -331,10 +331,6 @@ fn rank_expr() -> Expr {
 
 fn stable_sort() -> SortMultipleOptions {
     SortMultipleOptions::default().with_maintain_order(true)
-}
-
-fn is_state(state: StateKind) -> Expr {
-    col(JournalCol::TradeState).eq(lit(state.as_str()))
 }
 
 fn convert_err(e: polars::error::PolarsError) -> ChapatyError {

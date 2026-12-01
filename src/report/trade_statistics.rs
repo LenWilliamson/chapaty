@@ -237,13 +237,15 @@ fn losing_trade_count_expr(return_col: JournalCol) -> Expr {
 }
 
 fn clean_winning_trade_count_expr(return_col: JournalCol) -> Expr {
-    is_state(StateKind::Closed)
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Closed)
         .and(is_win(return_col))
         .count_true()
 }
 
 fn clean_losing_trade_count_expr(return_col: JournalCol) -> Expr {
-    is_state(StateKind::Closed)
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Closed)
         .and(is_loss(return_col))
         .count_true()
 }
@@ -267,12 +269,14 @@ fn max_consecutive_losses_expr(return_col: JournalCol) -> Expr {
 }
 
 fn max_consecutive_unrealized_wins_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_win(return_col).filter(is_state(StateKind::Active));
+    let predicate =
+        is_win(return_col).filter(col(JournalCol::TradeState).trade_in_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
 fn max_consecutive_unrealized_losses_expr(return_col: JournalCol) -> Expr {
-    let predicate = is_loss(return_col).filter(is_state(StateKind::Active));
+    let predicate =
+        is_loss(return_col).filter(col(JournalCol::TradeState).trade_in_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
@@ -354,30 +358,36 @@ fn upper_quantile_loss_duration_expr(return_col: JournalCol) -> Expr {
 // === Unrealized tracking ===
 // ================================================================================================
 fn unrealized_win_count_expr(return_col: JournalCol) -> Expr {
-    is_state(StateKind::Active)
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
         .and(is_win(return_col))
         .count_true()
 }
 
 fn unrealized_loss_count_expr(return_col: JournalCol) -> Expr {
-    is_state(StateKind::Active)
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
         .and(is_loss(return_col))
         .count_true()
 }
 
 fn unrealized_trade_count_expr() -> Expr {
-    is_state(StateKind::Active).count_true()
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
+        .count_true()
 }
 
 // ================================================================================================
 // === Entry quality ===
 // ================================================================================================
 fn pending_count_expr() -> Expr {
-    is_state(StateKind::Pending).count_true()
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Pending)
+        .count_true()
 }
 
 fn longest_pending_streak_expr() -> Expr {
-    let predicate = is_state(StateKind::Pending);
+    let predicate = col(JournalCol::TradeState).trade_in_state(StateKind::Pending);
     max_consecutive_streak_expr(predicate)
 }
 
@@ -396,10 +406,6 @@ fn short_trade_count_expr() -> Expr {
 // ================================================================================================
 // === Predicates ===
 // ================================================================================================
-
-fn is_state(state: StateKind) -> Expr {
-    col(JournalCol::TradeState).eq(lit(state.as_str()))
-}
 
 /// Active or closed.
 fn is_executed() -> Expr {

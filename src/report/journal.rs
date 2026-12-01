@@ -257,7 +257,7 @@ impl Journal {
         self.try_into()
     }
 
-    /// Realized profit and trade count per exit day.
+    /// Profit and trade count per valuation day.
     ///
     /// # Errors
     /// Returns an error if the trades cannot be aggregated.
@@ -265,7 +265,7 @@ impl Journal {
         self.try_into()
     }
 
-    /// Realized profit and trade count per exit month.
+    /// Profit and trade count per valuation month.
     ///
     /// # Errors
     /// Returns an error if the trades cannot be aggregated.
@@ -429,6 +429,10 @@ pub trait JournalExprExt {
     /// state.
     fn trade_executed(self) -> Expr;
 
+    /// Evaluates to true if the expression, meant to be
+    /// [`JournalCol::TradeState`], resolves to `state`.
+    fn trade_in_state(self, state: StateKind) -> Expr;
+
     /// Converts a boolean mask into a sum of occurrences.
     fn count_true(self) -> Expr;
 }
@@ -438,6 +442,10 @@ impl JournalExprExt for Expr {
         self.clone()
             .eq(lit(StateKind::Active.as_str()))
             .or(self.eq(lit(StateKind::Closed.as_str())))
+    }
+
+    fn trade_in_state(self, state: StateKind) -> Expr {
+        self.eq(lit(state.as_str()))
     }
 
     fn count_true(self) -> Expr {
