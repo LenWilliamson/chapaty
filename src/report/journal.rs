@@ -103,6 +103,10 @@ pub enum JournalCol {
     EntryTimestamp,
     /// The timestamp when the trade was exited.
     ExitTimestamp,
+    /// The time as of which the result of the trade is valued: the exit of a
+    /// closed trade, the last mark-to-market of an active one. Null if the
+    /// trade was never entered.
+    ValuationTimestamp,
 
     // === Realized outcomes ===
     /// The price at which the trade was exited.
@@ -112,6 +116,9 @@ pub enum JournalCol {
     /// The realized reward in native market price increments.
     RealizedReturnInTicks,
     /// The realized reward in dollars.
+    ///
+    /// For an active trade, this is the unrealized result at
+    /// [`JournalCol::ValuationTimestamp`].
     RealizedReturnDollars,
 }
 
@@ -157,6 +164,7 @@ impl TryFrom<JournalCol> for GroupCol {
             | JournalCol::ExpectedLossDollars
             | JournalCol::ExpectedProfitDollars
             | JournalCol::RiskRewardRatio
+            | JournalCol::ValuationTimestamp
             | JournalCol::ExitPrice
             | JournalCol::RealizedReturnInTicks
             | JournalCol::RealizedReturnDollars => Err(DataError::UnexpectedEnumVariant(
@@ -187,9 +195,13 @@ impl JournalCol {
 
 /// The trade journal of a backtest, with one row per trade.
 ///
-/// Rows are always sorted by exit time, oldest first, which is the order in
-/// which profits and losses are realized. Trades that exit at the same time are
-/// sorted by entry time. Trades without an exit time come last.
+/// Rows are always sorted by [`JournalCol::ValuationTimestamp`], oldest first,
+/// which is the order in which results count towards the account value. Trades
+/// valued at the same time are sorted by entry time. Trades that were never
+/// entered come last.
+///
+/// A trade that is still open at the end of its episode is not closed. It stays
+/// active, with its result at the last valuation.
 #[derive(Debug, Clone)]
 pub struct Journal {
     df: DataFrame,
@@ -323,7 +335,7 @@ impl Journal {
         let sorted_df = df
             .sort(
                 [
-                    JournalCol::ExitTimestamp.as_str(),
+                    JournalCol::ValuationTimestamp.as_str(),
                     JournalCol::EntryTimestamp.as_str(),
                 ],
                 SortMultipleOptions::default()
@@ -384,7 +396,9 @@ impl ToSchema for Journal {
                     | JournalCol::ExpectedProfitInTicks
                     | JournalCol::RealizedReturnInTicks => DataType::Int64,
 
-                    JournalCol::EntryTimestamp | JournalCol::ExitTimestamp => utc_datetime_dtype(),
+                    JournalCol::EntryTimestamp
+                    | JournalCol::ExitTimestamp
+                    | JournalCol::ValuationTimestamp => utc_datetime_dtype(),
                 };
                 Field::new(col.into(), dtype)
             })
@@ -504,13 +518,14 @@ mod test {
     }
 
     #[test]
-    fn test_journal_is_sorted_by_exit_then_entry_time_and_then_numbered() {
-        // Trade 2 exits before trade 1. Trades 3 and 4 exit together. Trade 5
-        // is still open.
+    fn test_journal_is_sorted_by_valuation_then_entry_time_and_then_numbered() {
+        // Trade 2 is still open, but valued before trade 1. Trades 3 and 4 are
+        // valued together. Trade 5 was never entered.
         let trades = df![
             JournalCol::TradeId.as_str() => [5_i64, 4, 3, 2, 1],
             JournalCol::EntryTimestamp.as_str() => [0_i64, 4, 3, 2, 1],
-            JournalCol::ExitTimestamp.as_str() => [None, Some(9_i64), Some(9), Some(5), Some(8)],
+            JournalCol::ExitTimestamp.as_str() => [None, Some(9_i64), Some(9), None, Some(8)],
+            JournalCol::ValuationTimestamp.as_str() => [None, Some(9_i64), Some(9), Some(5), Some(8)],
         ]
         .unwrap();
 

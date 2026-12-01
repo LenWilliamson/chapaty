@@ -148,15 +148,7 @@ impl Ledger {
                 match result {
                     Ok(exit_event) => {
                         // Log Lifecycle Events
-                        // For recovery validation, it helps to log the
-                        // financial result here.
                         if let Some(reason) = exit_event {
-                            // Access the trade state safely to log PnL
-                            // (Optional but helpful)
-                            // Note: In a real replay, you rely on deterministic
-                            // market data
-                            // to produce the same exit, but this log verifies
-                            // it.
                             tracing::info!(
                                 market = ?m_id,
                                 reason = ?reason,
@@ -355,6 +347,7 @@ struct JournalEntry {
     risk_reward_ratio: Option<RiskRewardRatio>,
     entry_timestamp: Option<DateTime<Utc>>,
     exit_timestamp: Option<DateTime<Utc>>,
+    valuation_timestamp: Option<DateTime<Utc>>,
     exit_price: Option<Price>,
     exit_reason: Option<TerminationReason>,
     realized_return_in_ticks: Tick,
@@ -389,6 +382,7 @@ pub(super) struct JournalSoA {
     risk_reward_ratio: Vec<Option<RiskRewardRatio>>,
     entry_timestamp: Vec<Option<DateTime<Utc>>>,
     exit_timestamp: Vec<Option<DateTime<Utc>>>,
+    valuation_timestamp: Vec<Option<DateTime<Utc>>>,
     exit_price: Vec<Option<Price>>,
     exit_reason: Vec<Option<TerminationReason>>,
     realized_return_in_ticks: Vec<Tick>,
@@ -421,6 +415,7 @@ impl Extend<Self> for JournalSoA {
                 risk_reward_ratio,
                 entry_timestamp,
                 exit_timestamp,
+                valuation_timestamp,
                 exit_price,
                 exit_reason,
                 realized_return_in_ticks,
@@ -449,6 +444,7 @@ impl Extend<Self> for JournalSoA {
             self.risk_reward_ratio.extend(risk_reward_ratio);
             self.entry_timestamp.extend(entry_timestamp);
             self.exit_timestamp.extend(exit_timestamp);
+            self.valuation_timestamp.extend(valuation_timestamp);
             self.exit_price.extend(exit_price);
             self.exit_reason.extend(exit_reason);
             self.realized_return_in_ticks
@@ -608,6 +604,13 @@ impl JournalSoA {
             .collect()
     }
 
+    fn valuation_timestamps_micros(&mut self) -> Vec<Option<i64>> {
+        mem::take(&mut self.valuation_timestamp)
+            .into_iter()
+            .map(|opt| opt.map(|dt| dt.timestamp_micros()))
+            .collect()
+    }
+
     fn exit_prices(&mut self) -> Vec<Option<f64>> {
         mem::take(&mut self.exit_price)
             .into_iter()
@@ -674,6 +677,7 @@ trait TryCollectJournalSoA: Iterator<Item = ChapatyResult<JournalEntry>> + Sized
                 risk_reward_ratio,
                 entry_timestamp,
                 exit_timestamp,
+                valuation_timestamp,
                 exit_price,
                 exit_reason,
                 realized_return_in_ticks,
@@ -701,6 +705,7 @@ trait TryCollectJournalSoA: Iterator<Item = ChapatyResult<JournalEntry>> + Sized
             soa.risk_reward_ratio.push(risk_reward_ratio);
             soa.entry_timestamp.push(entry_timestamp);
             soa.exit_timestamp.push(exit_timestamp);
+            soa.valuation_timestamp.push(valuation_timestamp);
             soa.exit_price.push(exit_price);
             soa.exit_reason.push(exit_reason);
             soa.realized_return_in_ticks.push(realized_return_in_ticks);
@@ -763,6 +768,7 @@ impl<'a> TryFrom<LedgerEntry<'a>> for JournalEntry {
             // Note: No '?' needed, types match (Option -> Option)
             entry_timestamp: state.entry_ts(),
             exit_timestamp: state.exit_ts(),
+            valuation_timestamp: state.valuation_ts(),
             exit_price: state.exit_price(),
             exit_reason: state.exit_reason(),
 
@@ -810,6 +816,7 @@ impl TryFrom<JournalSoA> for DataFrame {
             // === Timestamps ===
             JournalCol::EntryTimestamp.to_string()          => soa.entry_timestamps_micros(),
             JournalCol::ExitTimestamp.to_string()           => soa.exit_timestamps_micros(),
+            JournalCol::ValuationTimestamp.to_string()      => soa.valuation_timestamps_micros(),
 
             // === Realized outcomes ===
             JournalCol::ExitPrice.to_string()               => soa.exit_prices(),
@@ -823,6 +830,7 @@ impl TryFrom<JournalSoA> for DataFrame {
             .with_columns([
                 col(JournalCol::EntryTimestamp).cast(utc_datetime_dtype()),
                 col(JournalCol::ExitTimestamp).cast(utc_datetime_dtype()),
+                col(JournalCol::ValuationTimestamp).cast(utc_datetime_dtype()),
             ])
             .collect()
             .map_err(polars_to_chapaty_error)
@@ -965,6 +973,11 @@ mod test {
             } else {
                 None
             },
+            valuation_timestamp: match trade_state {
+                StateKind::Closed => Some(ts("2026-01-19T11:00:00Z")),
+                StateKind::Active => Some(ts("2026-01-19T12:00:00Z")),
+                StateKind::Pending | StateKind::Canceled => None,
+            },
             exit_price: if trade_state == StateKind::Closed {
                 Some(Price(51000.0))
             } else {
@@ -1006,6 +1019,7 @@ mod test {
         soa.risk_reward_ratio.push(entry.risk_reward_ratio);
         soa.entry_timestamp.push(entry.entry_timestamp);
         soa.exit_timestamp.push(entry.exit_timestamp);
+        soa.valuation_timestamp.push(entry.valuation_timestamp);
         soa.exit_price.push(entry.exit_price);
         soa.exit_reason.push(entry.exit_reason);
         soa.realized_return_in_ticks
@@ -1127,6 +1141,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: Some(ts("2026-01-20T14:30:00Z")),
             exit_timestamp: None,
+            valuation_timestamp: Some(ts("2026-01-19T12:00:00Z")),
             exit_price: None,
             exit_reason: None,
             realized_return_in_ticks: Tick(0),
@@ -1203,6 +1218,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: None, // Pending has no entry timestamp
             exit_timestamp: None,
+            valuation_timestamp: None,
             exit_price: None,
             exit_reason: None,
             realized_return_in_ticks: Tick(0),
@@ -1266,6 +1282,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: None,
             exit_timestamp: Some(ts("2026-01-19T12:00:00Z")),
+            valuation_timestamp: None,
             exit_price: None,
             exit_reason: Some(TerminationReason::Canceled),
             realized_return_in_ticks: Tick(0),

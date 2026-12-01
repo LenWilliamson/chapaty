@@ -491,6 +491,18 @@ impl State {
         }
     }
 
+    /// Returns the time as of which the result of the trade is valued: the
+    /// exit of a closed trade, the last mark-to-market of an active one
+    /// (Active/Closed only).
+    #[must_use]
+    pub const fn valuation_ts(&self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Active(t) => Some(t.state.current_ts),
+            Self::Closed(t) => Some(t.state.exit_ts),
+            Self::Pending(_) | Self::Canceled(_) => None,
+        }
+    }
+
     /// Returns the price at which the trade was closed.
     #[must_use]
     pub const fn exit_price(&self) -> Option<Price> {

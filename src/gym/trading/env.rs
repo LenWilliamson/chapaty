@@ -624,7 +624,143 @@ fn score_batch<T>(
 
 #[cfg(test)]
 mod test {
+    use chrono::{DateTime, Duration, Utc};
+
     use super::*;
+    use crate::{
+        data::{
+            domain::{DataBroker, Exchange, Period, Price, Quantity, SpotPair, Symbol, TradeId},
+            episode::{EpisodeBuilder, EpisodeLength},
+            event::{Ohlcv, OhlcvId},
+        },
+        gym::{
+            AgentIdentifier,
+            trading::{
+                TradeKind,
+                action::{Action, OpenCmd},
+                config::EnvConfig,
+                ledger::LedgerCapacityHint,
+                types::StateKind,
+            },
+        },
+        report::journal::JournalCol,
+        sim::data::{SimulationDataBuilder, Streams},
+        sorted_vec_map::SortedVecMap,
+    };
+
+    fn ts(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    /// An environment with daily episodes over hourly candles that close at
+    /// the given prices.
+    fn daily_env(candles: &[(&str, f64)]) -> (Environment, OhlcvId) {
+        let id = OhlcvId {
+            broker: DataBroker::Binance,
+            exchange: Exchange::Binance,
+            symbol: Symbol::Spot(SpotPair::BtcUsdt),
+            period: Period::Hour(1),
+        };
+        let candles = candles
+            .iter()
+            .map(|&(open, close)| Ohlcv {
+                open_timestamp: ts(open),
+                close_timestamp: ts(open) + Duration::hours(1),
+                open: Price(close),
+                high: Price(close),
+                low: Price(close),
+                close: Price(close),
+                volume: Quantity(1.0),
+                quote_asset_volume: None,
+                number_of_trades: None,
+                taker_buy_base_asset_volume: None,
+                taker_buy_quote_asset_volume: None,
+            })
+            .collect::<Box<[_]>>();
+        let mut ohlcv = SortedVecMap::new();
+        ohlcv.insert(id, candles);
+
+        let sim_data = Arc::new(
+            SimulationDataBuilder::new(Streams::default().with_ohlcv(ohlcv))
+                .build(&EnvConfig::default())
+                .unwrap(),
+        );
+        let ledger = Ledger::with_capacity(LedgerCapacityHint {
+            expected_episodes: 2,
+            prototype_states: States::with_capacity(sim_data.market_ids(), 1),
+            equity_curve_length: sim_data.max_capacity_hint(),
+        });
+        let episode = EpisodeBuilder::new()
+            .with_start(sim_data.global_open_start())
+            .with_length(EpisodeLength::Day)
+            .build()
+            .unwrap();
+        let env = Environment::new(CursorGroup::new(&sim_data), sim_data, ledger, episode);
+
+        (env, id)
+    }
+
+    #[test]
+    fn test_trade_without_exit_stays_active_after_its_episode() {
+        let (mut env, id) = daily_env(&[
+            ("2026-01-05T10:00:00Z", 100.0),
+            ("2026-01-05T11:00:00Z", 110.0),
+            ("2026-01-05T12:00:00Z", 120.0),
+            ("2026-01-06T10:00:00Z", 500.0),
+            ("2026-01-06T11:00:00Z", 600.0),
+        ]);
+        let mut open = Actions::new();
+        open.add(
+            id.into(),
+            Action::Open(OpenCmd {
+                agent_id: AgentIdentifier::Random,
+                trade_id: TradeId(1),
+                trade_kind: TradeKind::Long,
+                quantity: Quantity(1.0),
+                entry_price: None,
+                stop_loss: None,
+                take_profit: None,
+            }),
+        );
+
+        // Open a trade in the first episode, then only wait until it ends.
+        env.reset().unwrap();
+        let mut outcome = env.step(open).unwrap().2;
+        while !outcome.is_terminal() {
+            outcome = env.step(Actions::new()).unwrap().2;
+        }
+        // Run the next episode too, which must not touch the trade.
+        let mut outcome = env.reset().unwrap().2;
+        while !outcome.is_terminal() {
+            outcome = env.step(Actions::new()).unwrap().2;
+        }
+
+        let journal = env.journal().unwrap();
+        let df = journal.as_df();
+        let column = |col: JournalCol| df.column(col.as_str()).unwrap();
+        assert_eq!(df.height(), 1);
+        assert_eq!(
+            column(JournalCol::TradeState).str().unwrap().get(0),
+            Some(StateKind::Active.as_str())
+        );
+        assert_eq!(column(JournalCol::ExitTimestamp).null_count(), 1);
+        // Valued at the end of the first episode, at the last price known then.
+        assert_eq!(
+            column(JournalCol::ValuationTimestamp)
+                .datetime()
+                .unwrap()
+                .physical()
+                .get(0),
+            Some(ts("2026-01-06T00:00:00Z").timestamp_micros())
+        );
+        assert_eq!(
+            column(JournalCol::RealizedReturnDollars)
+                .f64()
+                .unwrap()
+                .get(0),
+            Some(20.0)
+        );
+    }
 
     #[test]
     fn test_score_batch_accepts_agents_without_trades() {

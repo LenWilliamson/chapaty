@@ -367,8 +367,8 @@ mod tests {
                 StrptimeOptions::default(),
                 lit("raise"),
             ))
-            // The journal sorts by exit time, then by entry time.
-            .with_column(col("entry_timestamp").alias("exit_timestamp"))
+            // The journal sorts by valuation time, then by entry time.
+            .with_column(col("entry_timestamp").alias("valuation_timestamp"))
             .collect()
             .expect("Failed to cast dates");
 

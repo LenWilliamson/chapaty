@@ -120,9 +120,12 @@ fn episode_build_err(s: &str) -> ChapatyError {
     )))
 }
 
-/// Controls how long trades may remain open before being force-closed.
-/// Trades may close early based on policy logic, but are always reset
-/// at the end of the episode.
+/// Controls how long an episode lasts.
+///
+/// A trade closes through its stop loss, its take profit or an action of the
+/// agent. The end of an episode does not close it: a trade that is still open
+/// then stays active, and the journal reports its result at the last
+/// valuation.
 #[derive(
     Copy,
     Clone,
@@ -138,25 +141,25 @@ fn episode_build_err(s: &str) -> ChapatyError {
     Ord,
 )]
 pub enum EpisodeLength {
-    /// Trades reset at the end of each day (UTC).
+    /// Episodes end with each day (UTC).
     Day = 1,
 
-    /// Trades reset at the end of each week (UTC Sunday night).
+    /// Episodes end with each week (UTC Sunday night).
     Week = 2,
 
-    /// Trades reset at the end of each calendar month.
+    /// Episodes end with each calendar month.
     Month = 3,
 
-    /// Trades reset every three months (quarter-end).
+    /// Episodes end every three months (quarter-end).
     Quarter = 4,
 
-    /// Trades reset every six months (semiannual period).
+    /// Episodes end every six months (semiannual period).
     SemiAnnual = 5,
 
-    /// Trades reset at the end of the calendar year.
+    /// Episodes end with the calendar year.
     Annual = 6,
 
-    /// Trades are not reset at all.
+    /// One episode covers all data.
     #[default]
     Infinite = 7,
 }

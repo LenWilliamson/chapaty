@@ -154,7 +154,7 @@ fn exprs(init_val: u32) -> [Expr; CumulativeReturnCol::COUNT] {
         col(JournalCol::TradeKind).define_as(CumulativeReturnCol::TradeKind, DataType::String),
         col(JournalCol::Quantity).define_as(CumulativeReturnCol::Quantity, DataType::Float64),
         // === Time ===
-        col(JournalCol::ExitTimestamp).define_as(
+        col(JournalCol::ValuationTimestamp).define_as(
             CumulativeReturnCol::CumulativeTimestamp,
             utc_datetime_dtype(),
         ),
@@ -178,7 +178,7 @@ fn exprs(init_val: u32) -> [Expr; CumulativeReturnCol::COUNT] {
         ),
         // === Return outcomes ===
         col(JournalCol::ExitReason).define_as(CumulativeReturnCol::ExitReason, DataType::String),
-        cumulative_realized_return_usd_expr(init_val).define_as(
+        account_value_expr(init_val).define_as(
             CumulativeReturnCol::CumulativeRealizedReturnUsd,
             DataType::Float64,
         ),
@@ -189,13 +189,13 @@ fn exprs(init_val: u32) -> [Expr; CumulativeReturnCol::COUNT] {
 // === Time ===
 // ================================================================================================
 fn last_peak_timestamp_expr(initial_value: u32) -> Expr {
-    let exit_ts = col(JournalCol::ExitTimestamp);
-    let cum_ret = cumulative_realized_return_usd_expr(initial_value);
+    let valuation_ts = col(JournalCol::ValuationTimestamp);
+    let cum_ret = account_value_expr(initial_value);
     let peak_ret = peak_cumulative_return_usd_expr(initial_value);
 
     // Mark the timestamp at each new peak, else null
     let peak_ts = when(cum_ret.eq(peak_ret))
-        .then(exit_ts)
+        .then(valuation_ts)
         .otherwise(polars::prelude::lit(Null {}));
 
     // Forward fill to propagate the last peak timestamp. Until the first new
@@ -216,15 +216,14 @@ fn last_peak_timestamp_expr(initial_value: u32) -> Expr {
 /// drawdown for it.
 pub(super) fn peak_cumulative_return_usd_expr(initial_value: u32) -> Expr {
     let initial = lit(initial_value).cast(DataType::Float64);
-    let highest = cumulative_realized_return_usd_expr(initial_value).cum_max(false);
+    let highest = account_value_expr(initial_value).cum_max(false);
     when(highest.clone().gt(initial.clone()))
         .then(highest)
         .otherwise(initial)
 }
 
 fn drawdown_from_peak_usd_expr(initial_value: u32) -> Expr {
-    peak_cumulative_return_usd_expr(initial_value)
-        - cumulative_realized_return_usd_expr(initial_value)
+    peak_cumulative_return_usd_expr(initial_value) - account_value_expr(initial_value)
 }
 
 fn drawdown_from_peak_pct_expr(initial_value: u32) -> Expr {
@@ -234,7 +233,7 @@ fn drawdown_from_peak_pct_expr(initial_value: u32) -> Expr {
 }
 
 fn rolling_recovery_factor_expr(initial_value: u32) -> Expr {
-    let return_col = cumulative_realized_return_usd_expr(initial_value);
+    let return_col = account_value_expr(initial_value);
     let drawdown_col = drawdown_from_peak_usd_expr(initial_value);
     return_col.safe_div(drawdown_col, None)
 }
@@ -242,9 +241,23 @@ fn rolling_recovery_factor_expr(initial_value: u32) -> Expr {
 // ================================================================================================
 // === Return outcomes ===
 // ================================================================================================
-pub(super) fn cumulative_realized_return_usd_expr(initial_value: u32) -> Expr {
-    lit(initial_value).cast(DataType::Float64)
-        + col(JournalCol::RealizedReturnDollars).cum_sum(false)
+
+/// The `AccountValue` after each trade: the starting capital plus the returns
+/// of all trades up to its [`JournalCol::ValuationTimestamp`].
+///
+/// Trades valued at the same time share one value, the one that includes all of
+/// them. The rows must be in journal order.
+pub(super) fn account_value_expr(initial_value: u32) -> Expr {
+    let time = col(JournalCol::ValuationTimestamp);
+    let running = lit(initial_value).cast(DataType::Float64)
+        + col(JournalCol::RealizedReturnDollars).cum_sum(false);
+    // Rows without a time, which are never executed, each count on their own.
+    let is_last_of_time = time.clone().neq(time.shift(lit(-1))).fill_null(lit(true));
+
+    when(is_last_of_time)
+        .then(running)
+        .otherwise(lit(Null {}))
+        .fill_null_with_strategy(FillNullStrategy::Backward(None))
 }
 
 // ================================================================================================
@@ -310,7 +323,8 @@ pub enum CumulativeReturnCol {
     Quantity,
 
     // === Time ===
-    /// Timestamp of this cumulative return observation.
+    /// The time of this observation, the
+    /// [`JournalCol::ValuationTimestamp`] of the trade.
     CumulativeTimestamp,
     /// Timestamp of the most recent equity peak before this point.
     LastPeakTimestamp,
@@ -331,7 +345,9 @@ pub enum CumulativeReturnCol {
     // === Return outcomes ===
     /// The reason the trade was exited (e.g., `take_profit`, `stop_loss`).
     ExitReason,
-    /// Cumulative realized return in USD.
+    /// The account value in USD: the starting capital plus the results of all
+    /// trades valued up to this time. Active trades count with their result at
+    /// their last valuation.
     CumulativeRealizedReturnUsd,
 }
 

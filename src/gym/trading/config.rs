@@ -1104,7 +1104,7 @@ pub struct EnvConfig {
     // ========================================================================
     // Simulation Parameters
     // ========================================================================
-    /// Maximum duration trades can remain open before force-close.
+    /// How long an episode lasts, see [`EpisodeLength`].
     episode_length: EpisodeLength,
 
     /// Risk metrics calculation settings.

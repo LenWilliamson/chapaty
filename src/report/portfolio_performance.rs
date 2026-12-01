@@ -3,7 +3,8 @@ use std::sync::Arc;
 use polars::{
     frame::DataFrame,
     prelude::{
-        DataType, Expr, Field, IntoLazy, PlSmallStr, QuantileMethod, Schema, SchemaRef, col, lit,
+        DataType, Expr, Field, FillNullStrategy, IntoLazy, Null, PlSmallStr, QuantileMethod,
+        Schema, SchemaRef, col, lit, when,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -13,9 +14,7 @@ use crate::{
     data::common::RiskMetricsConfig,
     error::{ChapatyError, ChapatyResult},
     report::{
-        cumulative_returns::{
-            cumulative_realized_return_usd_expr, peak_cumulative_return_usd_expr,
-        },
+        cumulative_returns::{account_value_expr, peak_cumulative_return_usd_expr},
         grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         journal::{ExprDefineExt, Journal, JournalCol, JournalExprExt},
@@ -489,7 +488,7 @@ fn trade_recovery_factor_expr(
 // ================================================================================================
 fn max_realized_drawdown_usd_expr(initial_value: u32) -> Expr {
     // 1. Cumulative return (equity curve)
-    let cum_returns = cumulative_realized_return_usd_expr(initial_value);
+    let cum_returns = account_value_expr(initial_value);
 
     // 2. Rolling maximum (high water mark)
     let running_max = peak_cumulative_return_usd_expr(initial_value);
@@ -506,7 +505,7 @@ fn max_realized_drawdown_pct_expr(initial_value: u32) -> Expr {
     let running_peak = peak_cumulative_return_usd_expr(initial_value);
 
     // 2. Calculate the current equity for every row
-    let current_equity = cumulative_realized_return_usd_expr(initial_value);
+    let current_equity = account_value_expr(initial_value);
 
     // 3. Calculate Drawdown % for every row: (Peak - Current) / Peak
     let drawdown_pct = (running_peak.clone() - current_equity).safe_div(running_peak, Some(0.0)); // Avoid div by zero
@@ -787,9 +786,9 @@ fn excess_return_expr(
 
 /// Computes the average number of trades per year based on timestamp duration.
 ///
-/// Uses the difference between earliest entry and latest exit timestamp to
-/// derive total backtest duration in seconds and converts that to fractional
-/// years.
+/// Uses the difference between the earliest entry and the latest valuation
+/// timestamp to derive total backtest duration in seconds and converts that to
+/// fractional years.
 ///
 /// This value is used to annualize per-trade metrics like Sharpe or Sortino.
 fn n_trades_per_year_expr() -> Expr {
@@ -797,7 +796,7 @@ fn n_trades_per_year_expr() -> Expr {
 
     // Get duration in days first, then convert to years
     let start_ts = col(JournalCol::EntryTimestamp).min();
-    let end_ts = col(JournalCol::ExitTimestamp).max();
+    let end_ts = col(JournalCol::ValuationTimestamp).max();
 
     // Duration in days
     let duration_sec = (end_ts - start_ts).dt().total_seconds(true);
@@ -811,38 +810,51 @@ fn n_trades_per_year_sqrt_expr() -> Expr {
     n_trades_per_year_expr().sqrt()
 }
 
-/// Computes the per-trade percentage return based on cumulative equity curve.
+/// Computes the per-trade percentage return based on the account value.
 ///
 /// Returns are defined as:
 /// ```text
-/// pct_return_i = pnl_i / previous_equity_i
+/// pct_return_i = pnl_i / base_i
 /// ```
 ///
 /// Where:
 /// - `pnl_i` is the profit/loss of the i-th trade in USD.
-/// - `previous_equity_i` is the equity *before* the i-th trade, defined as:
-///   `initial_value + sum of PnLs from all prior trades`.
-/// - For the first trade, `previous_equity = initial_value`.
+/// - `base_i` is the account value just before the trade's valuation time: the
+///   value reached at the previous valuation time. Trades valued at the same
+///   time all use this same base.
+/// - For the first valuation time, `base = initial_value`.
 ///
-/// If `previous_equity_i == 0`, returns `0.0` to avoid division-by-zero.
+/// If `base_i == 0`, returns `0.0` to avoid division-by-zero.
 ///
 /// # Requirements
-/// - The input `DataFrame` must be sorted chronologically by trade.
-/// - `return_col` must contain **per-trade realized `PnL`** (in USD), not
-///   cumulative.
+/// - The rows must be in journal order.
+/// - `return_col` must contain **per-trade `PnL`** (in USD), not cumulative.
 ///
 /// # Arguments
-/// - `return_col`: Column of per-trade `PnL` (realized return in USD).
+/// - `return_col`: Column of per-trade `PnL` in USD.
 /// - `initial_value`: Starting portfolio value (cannot be negative).
 ///
 /// # Returns
 /// An `Expr` computing the per-trade percentage return.
 fn pct_trade_returns_expr(return_col: JournalCol, initial_value: u32) -> Expr {
     let pnl_expr = col(return_col);
-    let equity_curve = cumulative_realized_return_usd_expr(initial_value);
-    let prev_equity = equity_curve.shift(lit(1)).fill_null(lit(initial_value));
 
-    pnl_expr.safe_div(prev_equity, Some(0.0))
+    pnl_expr.safe_div(base_account_value_expr(initial_value), Some(0.0))
+}
+
+/// The `AccountValue` before the results of a valuation time are added: the
+/// value of the previous valuation time, or the starting capital.
+fn base_account_value_expr(initial_value: u32) -> Expr {
+    let time = col(JournalCol::ValuationTimestamp);
+    let is_first_of_time = time.clone().neq(time.shift(lit(1))).fill_null(lit(true));
+    let previous = account_value_expr(initial_value)
+        .shift(lit(1))
+        .fill_null(lit(f64::from(initial_value)));
+
+    when(is_first_of_time)
+        .then(previous)
+        .otherwise(lit(Null {}))
+        .fill_null_with_strategy(FillNullStrategy::Forward(None))
 }
 
 fn quantile_return_expr_by_subset(
@@ -1006,7 +1018,11 @@ pub enum PortfolioPerformanceCol {
     TradeRecoveryFactor,
 
     // === Risk measures ===
+    /// The largest drop of the account value from its high, in dollars. Active
+    /// trades count with their result at their last valuation.
     MaxRealizedDrawdownUsd,
+    /// The largest drop of the account value as a share of its high. Active
+    /// trades count with their result at their last valuation.
     MaxRealizedDrawdownPct,
 
     // === Win/loss structure ===
@@ -1089,7 +1105,7 @@ impl PortfolioPerformanceCol {
 mod tests {
     use std::collections::HashSet;
 
-    use polars::prelude::SchemaExt;
+    use polars::{df, prelude::SchemaExt};
 
     use super::*;
     use crate::report::test_support::load_journal_fixture;
@@ -1686,5 +1702,37 @@ mod tests {
             2000.0 / 1500.0,
             "Recovery factor should be 2000 profit / 1500 drawdown"
         );
+    }
+
+    #[test]
+    fn test_trades_valued_at_the_same_time_count_as_one_account_value() {
+        // Both results arrive together, so the account value never moves.
+        let trades = df![
+            JournalCol::TradeState.as_str() => ["closed", "closed"],
+            JournalCol::EntryTimestamp.as_str() => [0_i64, 1],
+            JournalCol::ValuationTimestamp.as_str() => [2_i64, 2],
+            JournalCol::RealizedReturnDollars.as_str() => [500.0, -500.0],
+        ]
+        .unwrap();
+
+        let values = trades
+            .lazy()
+            .select([
+                account_value_expr(10_000).alias("account_value"),
+                pct_trade_returns_expr(JournalCol::RealizedReturnDollars, 10_000)
+                    .alias("trade_return"),
+                max_realized_drawdown_usd_expr(10_000).alias("max_drawdown"),
+            ])
+            .collect()
+            .unwrap();
+
+        // Both returns use the account value before this time as their base.
+        let expected = df![
+            "account_value" => [10_000.0, 10_000.0],
+            "trade_return" => [0.05, -0.05],
+            "max_drawdown" => [0.0, 0.0],
+        ]
+        .unwrap();
+        assert_eq!(values, expected);
     }
 }
