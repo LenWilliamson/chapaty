@@ -1,6 +1,6 @@
 [package]
 name = "chapaty"
-version = "1.4.2"
+version = "1.4.3"
 edition = "2024"
 authors = ["Len Williamson <lencewa13@gmail.com>"]
 description = "An event-driven Rust engine for building and evaluating quantitative trading agents. Features a Gym-style API for algorithmic backtesting and reinforcement learning."
@@ -32,15 +32,18 @@ polars = { version = "0.55.2", features = [
     "azure",
     "cum_agg",
     "diff",
+    "dtype-array",
     "dtype-i128",
     "dynamic_group_by",
     "ewma",
     "gcp",
+    "hist",
     "is_in",
     "json",
     "lazy",
     "parquet",
     "polars-io",
+    "range",
     "rolling_window",
     "round_series",
     "strings",

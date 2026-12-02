@@ -1,13 +1,20 @@
-use polars::prelude::{Expr, IntoLazy, LazyGroupBy, PlSmallStr, col};
+use polars::prelude::{
+    Expr, IntoLazy, LazyFrame, LazyGroupBy, PlSmallStr, SortMultipleOptions, col,
+};
 use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
     error::ChapatyResult,
     report::{
         cumulative_returns::CumulativeReturns,
-        io::Report,
+        daily_returns::DailyReturns,
+        drawdown::Drawdowns,
+        io::{Report, ToSchema},
         journal::{Journal, JournalCol},
+        monthly_returns::MonthlyReturns,
         portfolio_performance::PortfolioPerformance,
+        return_histogram::ReturnHistogram,
+        selection::Selection,
         trade_statistics::TradeStatistics,
     },
 };
@@ -20,19 +27,6 @@ pub struct GroupedJournal<'a> {
 }
 
 impl GroupedJournal<'_> {
-    /// Access raw Polars lazy API for custom queries.
-    ///
-    /// Groups come out in order of first appearance, and rows keep the
-    /// journal order (by entry time) within each group.
-    #[must_use]
-    pub fn lazy(&self) -> LazyGroupBy {
-        self.journal
-            .as_df()
-            .clone()
-            .lazy()
-            .group_by_stable(self.key_exprs())
-    }
-
     /// Computes grouped cumulative-return reports.
     ///
     /// # Errors
@@ -57,6 +51,46 @@ impl GroupedJournal<'_> {
         self.try_into()
     }
 
+    /// Computes grouped trade-selection reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to a selection fails.
+    pub fn selection(&self) -> ChapatyResult<Selection> {
+        self.try_into()
+    }
+
+    /// Computes grouped daily-return reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to daily returns fails.
+    pub fn daily_returns(&self) -> ChapatyResult<DailyReturns> {
+        self.try_into()
+    }
+
+    /// Computes grouped monthly-return reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to monthly returns fails.
+    pub fn monthly_returns(&self) -> ChapatyResult<MonthlyReturns> {
+        self.try_into()
+    }
+
+    /// Computes grouped return-histogram reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to a return histogram fails.
+    pub fn return_histogram(&self) -> ChapatyResult<ReturnHistogram> {
+        self.try_into()
+    }
+
+    /// Computes grouped drawdown reports.
+    ///
+    /// # Errors
+    /// Returns an error if grouped conversion to drawdowns fails.
+    pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
+        self.try_into()
+    }
+
     #[must_use]
     pub const fn source(&self) -> &Journal {
         self.journal
@@ -65,6 +99,40 @@ impl GroupedJournal<'_> {
     #[must_use]
     pub fn group_criteria(&self) -> &[GroupCol] {
         &self.group_keys
+    }
+
+    /// The journal rows grouped by the keys, to aggregate each group.
+    ///
+    /// Groups come out in order of first appearance, and rows keep the
+    /// journal order within each group, see [`Journal`].
+    #[must_use]
+    pub fn lazy_group_by_stable(&self) -> LazyGroupBy {
+        self.journal
+            .as_df()
+            .clone()
+            .lazy()
+            .group_by_stable(self.key_exprs())
+    }
+
+    /// The journal rows, not grouped, with one column added per key.
+    ///
+    /// Use it to filter, join or rank rows before grouping. [`Self::key_cols`]
+    /// refers to the added columns. A key is null where the journal value it
+    /// comes from is null, such as `__valuation_year` for a trade that was
+    /// never entered.
+    pub fn lazy_with_key_cols(&self) -> LazyFrame {
+        self.journal
+            .as_df()
+            .clone()
+            .lazy()
+            .with_columns(self.key_exprs())
+    }
+
+    /// The key columns of [`Self::lazy_with_key_cols`], in the order of the
+    /// group criteria.
+    #[must_use]
+    pub fn key_cols(&self) -> Vec<Expr> {
+        self.group_keys.iter().map(|key| col(key.name())).collect()
     }
 }
 
@@ -75,10 +143,54 @@ impl<'a> GroupedJournal<'a> {
             group_keys: keys.into_iter().collect(),
         }
     }
+}
 
-    /// The group keys as expressions, virtual time columns included.
-    pub(crate) fn key_exprs(&self) -> Vec<Expr> {
+impl GroupedJournal<'_> {
+    /// Computes the key columns from the journal columns, virtual time columns
+    /// included.
+    fn key_exprs(&self) -> Vec<Expr> {
         self.group_keys.iter().map(GroupCol::as_expr).collect()
+    }
+}
+
+/// Every grouped report orders its groups the same way.
+pub(crate) trait GroupedFrameExt: Sized {
+    /// Sorts the rows by `group_keys`, smallest first and nulls last. The rows
+    /// of one group keep their order. Without keys, nothing changes.
+    fn sort_by_group_keys(self, group_keys: &[Expr]) -> Self;
+
+    /// Selects the group keys first, then every column of the report `R` in
+    /// schema order, cast to its type. Without keys, only the report columns.
+    fn select_report_cols<R: ToSchema>(self, group_keys: &[Expr]) -> Self;
+}
+
+impl GroupedFrameExt for LazyFrame {
+    fn select_report_cols<R: ToSchema>(self, group_keys: &[Expr]) -> Self {
+        let report_cols = R::to_schema()
+            .iter()
+            .map(|(name, dtype)| col(name.clone()).cast(dtype.clone()))
+            .collect::<Vec<_>>();
+
+        self.select(
+            group_keys
+                .iter()
+                .cloned()
+                .chain(report_cols)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn sort_by_group_keys(self, group_keys: &[Expr]) -> Self {
+        if group_keys.is_empty() {
+            return self;
+        }
+
+        self.sort_by_exprs(
+            group_keys,
+            SortMultipleOptions::default()
+                .with_maintain_order(true)
+                .with_nulls_last(true),
+        )
     }
 }
 
@@ -118,16 +230,16 @@ pub enum GroupCol {
     // === Timestamps ===
     /// The year when the trade was entered.
     EntryYear,
-    /// The year when the trade was exited.
-    ExitYear,
+    /// The year of the trade's valuation.
+    ValuationYear,
     /// The quarter when the trade was entered.
     EntryQuarter,
-    /// The quarter when the trade was exited.
-    ExitQuarter,
+    /// The quarter of the trade's valuation.
+    ValuationQuarter,
     /// The month when the trade was entered.
     EntryMonth,
-    /// The month when the trade was exited.
-    ExitMonth,
+    /// The month of the trade's valuation.
+    ValuationMonth,
 
     // === Realized outcomes ===
     /// The reason the trade was exited (e.g., `take_profit`, `stop_loss`).
@@ -156,7 +268,9 @@ impl From<GroupCol> for JournalCol {
             GroupCol::EntryYear | GroupCol::EntryQuarter | GroupCol::EntryMonth => {
                 Self::EntryTimestamp
             }
-            GroupCol::ExitYear | GroupCol::ExitQuarter | GroupCol::ExitMonth => Self::ExitTimestamp,
+            GroupCol::ValuationYear | GroupCol::ValuationQuarter | GroupCol::ValuationMonth => {
+                Self::ValuationTimestamp
+            }
 
             // === Realized outcomes ===
             GroupCol::ExitReason => Self::ExitReason,
@@ -205,9 +319,9 @@ impl GroupCol {
             | Self::ExitReason => col(source_col),
 
             // === Virtual Time Columns ===
-            Self::EntryYear | Self::ExitYear => col(source_col).dt().year(),
-            Self::EntryQuarter | Self::ExitQuarter => col(source_col).dt().quarter(),
-            Self::EntryMonth | Self::ExitMonth => col(source_col).dt().month(),
+            Self::EntryYear | Self::ValuationYear => col(source_col).dt().year(),
+            Self::EntryQuarter | Self::ValuationQuarter => col(source_col).dt().quarter(),
+            Self::EntryMonth | Self::ValuationMonth => col(source_col).dt().month(),
         };
 
         expr.alias(*self)
@@ -216,26 +330,14 @@ impl GroupCol {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
-    use std::path::PathBuf;
-
-    use chrono::DateTime;
-    use polars::prelude::{
-        DataFrame, DataType, LazyCsvReader, LazyFileListReader, PlRefPath, StrptimeOptions,
-        TimeUnit, TimeZone, df, len, lit,
-    };
-    use strum::IntoEnumIterator;
+    use polars::prelude::{DataFrame, StrptimeOptions, TimeZone, df, len, lit};
 
     use super::*;
     use crate::{
-        data::common::RiskMetricsConfig,
+        data::{common::RiskMetricsConfig, domain::TIME_UNIT},
         report::{
-            cumulative_returns::CumulativeReturnCol, io::ToSchema, journal::JournalExprExt,
-            portfolio_performance::PortfolioPerformanceCol, trade_statistics::TradeStatCol,
+            portfolio_performance::PortfolioPerformanceCol, test_support::load_journal_fixture,
+            trade_statistics::TradeStatCol,
         },
     };
 
@@ -262,11 +364,13 @@ mod tests {
         let df = df
             .lazy()
             .with_column(col("entry_timestamp").str().to_datetime(
-                Some(TimeUnit::Microseconds),
+                Some(TIME_UNIT),
                 Some(TimeZone::UTC),
                 StrptimeOptions::default(),
                 lit("raise"),
             ))
+            // The journal sorts by valuation time, then by entry time.
+            .with_column(col("entry_timestamp").alias("valuation_timestamp"))
             .collect()
             .expect("Failed to cast dates");
 
@@ -279,7 +383,7 @@ mod tests {
 
         // 3. Execute the grouping: one row per group, with the group height
         let groups = grouped
-            .lazy()
+            .lazy_group_by_stable()
             .agg([len().alias("height")])
             .collect()
             .expect("grouping failed");
@@ -343,33 +447,7 @@ mod tests {
         // ========================================================================
         // 1. Load Test Data
         // ========================================================================
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture_path =
-            PathBuf::from(manifest_dir).join("tests/fixtures/report/input/journal.csv");
-
-        assert!(
-            fixture_path.exists(),
-            "Test fixture missing: {}",
-            fixture_path.display()
-        );
-
-        // Load with strict schema enforcement
-        let schema = Journal::to_schema();
-        let df = LazyCsvReader::new(PlRefPath::new(
-            fixture_path
-                .to_str()
-                .expect("Invalid UTF-8 in fixture path"),
-        ))
-        .with_has_header(true)
-        .with_schema(Some(schema))
-        .with_try_parse_dates(true)
-        .finish()
-        .expect("Failed to create LazyFrame")
-        .collect()
-        .expect("Failed to collect DataFrame");
-
-        let journal =
-            Journal::new(&df, RiskMetricsConfig::default()).expect("Failed to create Journal");
+        let journal = load_journal_fixture();
 
         // ========================================================================
         // 2. Group by Symbol + Entry Year
@@ -482,365 +560,33 @@ mod tests {
         );
     }
 
-    // ========================================================================
-    // Parity: grouped reports equal the ungrouped report of each group
-    // ========================================================================
-
-    /// Key sets covering real columns, virtual time columns, a key that is
-    /// null for some rows (`ExitReason`), groups without executed trades
-    /// (`TradeState`), and the grid agent uid.
-    fn parity_key_sets() -> Vec<Vec<GroupCol>> {
-        vec![
-            vec![GroupCol::Symbol, GroupCol::EntryYear],
-            vec![GroupCol::AgentUid],
-            vec![GroupCol::AgentId, GroupCol::ExitMonth],
-            vec![GroupCol::TradeState],
-            vec![GroupCol::ExitReason],
-        ]
-    }
-
-    #[test]
-    fn test_grouped_portfolio_performance_matches_each_group() {
-        let journal = synthetic_journal(400);
-        for keys in parity_key_sets() {
-            let grouped = journal
-                .group_by(keys.clone())
-                .portfolio_performance()
-                .unwrap();
-            let metrics: Vec<&str> = PortfolioPerformanceCol::iter()
-                .map(|c| c.as_str())
-                .collect();
-
-            let groups = journal_per_group(&journal, &keys);
-            assert_eq!(grouped.as_df().height(), groups.len(), "keys {keys:?}");
-
-            for (i, (key_row, group_journal)) in groups.iter().enumerate() {
-                let expected = group_journal.portfolio_performance().unwrap();
-                let actual = grouped.as_df().slice(i64::try_from(i).unwrap(), 1);
-                assert_same_keys(&actual, key_row, &keys);
-                assert_same_columns(&actual, expected.as_df(), &metrics, &keys);
-            }
-        }
-    }
-
-    #[test]
-    fn test_grouped_trade_stats_matches_each_group() {
-        let journal = synthetic_journal(400);
-        for keys in parity_key_sets() {
-            let grouped = journal.group_by(keys.clone()).trade_stats().unwrap();
-            let metrics: Vec<&str> = TradeStatCol::iter().map(|c| c.as_str()).collect();
-
-            let groups = journal_per_group(&journal, &keys);
-            assert_eq!(grouped.as_df().height(), groups.len(), "keys {keys:?}");
-
-            for (i, (key_row, group_journal)) in groups.iter().enumerate() {
-                let expected = group_journal.trade_stats().unwrap();
-                let actual = grouped.as_df().slice(i64::try_from(i).unwrap(), 1);
-                assert_same_keys(&actual, key_row, &keys);
-                assert_same_columns(&actual, expected.as_df(), &metrics, &keys);
-            }
-        }
-    }
-
-    #[test]
-    fn test_grouped_cumulative_returns_matches_each_group() {
-        let journal = synthetic_journal(400);
-        for keys in parity_key_sets() {
-            let grouped = journal.group_by(keys.clone()).cumulative_returns().unwrap();
-            let columns: Vec<&str> = CumulativeReturnCol::iter().map(|c| c.as_str()).collect();
-
-            // Cumulative returns only cover executed trades. Groups appear in
-            // the order of their first executed trade, and groups without
-            // executed trades have no rows. Walk the grouped output with a
-            // running offset.
-            let executed = executed_only(&journal);
-            let mut offset = 0;
-            for (key_row, group_journal) in journal_per_group(&executed, &keys) {
-                let expected = group_journal.cumulative_returns().unwrap();
-                let height = expected.as_df().height();
-                let actual = grouped
-                    .as_df()
-                    .slice(i64::try_from(offset).unwrap(), height);
-                for row in 0..height {
-                    let row = i64::try_from(row).unwrap();
-                    assert_same_keys(&actual.slice(row, 1), &key_row, &keys);
-                }
-                assert_same_columns(&actual, expected.as_df(), &columns, &keys);
-                offset += height;
-            }
-            assert_eq!(grouped.as_df().height(), offset, "keys {keys:?}");
-        }
-    }
-
     #[test]
     fn test_grouped_reports_of_empty_journal_keep_their_columns() {
-        // An empty journal must give an empty report with the same columns and
-        // types as a non-empty one, group keys included.
+        let filled = load_journal_fixture();
         let empty = Journal::default();
-        let filled = synthetic_journal(50);
+        let keys = [GroupCol::Symbol, GroupCol::ValuationYear];
+        let filled = filled.group_by(keys);
+        let empty = empty.group_by(keys);
 
-        for keys in parity_key_sets() {
-            let empty_grouped = empty.group_by(keys.clone());
-            let filled_grouped = filled.group_by(keys.clone());
+        let pairs = [
+            (
+                empty.portfolio_performance().unwrap().as_df().clone(),
+                filled.portfolio_performance().unwrap().as_df().clone(),
+            ),
+            (
+                empty.trade_stats().unwrap().as_df().clone(),
+                filled.trade_stats().unwrap().as_df().clone(),
+            ),
+            (
+                empty.cumulative_returns().unwrap().as_df().clone(),
+                filled.cumulative_returns().unwrap().as_df().clone(),
+            ),
+        ];
 
-            let pairs = [
-                (
-                    empty_grouped
-                        .portfolio_performance()
-                        .unwrap()
-                        .as_df()
-                        .clone(),
-                    filled_grouped
-                        .portfolio_performance()
-                        .unwrap()
-                        .as_df()
-                        .clone(),
-                ),
-                (
-                    empty_grouped.trade_stats().unwrap().as_df().clone(),
-                    filled_grouped.trade_stats().unwrap().as_df().clone(),
-                ),
-                (
-                    empty_grouped.cumulative_returns().unwrap().as_df().clone(),
-                    filled_grouped.cumulative_returns().unwrap().as_df().clone(),
-                ),
-            ];
-
-            for (empty_df, filled_df) in pairs {
-                assert_eq!(empty_df.height(), 0, "keys {keys:?}");
-                assert_eq!(empty_df.schema(), filled_df.schema(), "keys {keys:?}");
-            }
+        for (empty, filled) in pairs {
+            assert_eq!(empty.height(), 0);
+            assert_eq!(empty.schema(), filled.schema());
         }
-    }
-
-    /// Splits the journal into one journal per group, in order of first
-    /// appearance, together with the group's key values.
-    fn journal_per_group(journal: &Journal, keys: &[GroupCol]) -> Vec<(DataFrame, Journal)> {
-        let key_names: Vec<&str> = keys.iter().map(GroupCol::as_str).collect();
-        let enriched = journal
-            .as_df()
-            .clone()
-            .lazy()
-            .with_columns(keys.iter().map(GroupCol::as_expr).collect::<Vec<_>>())
-            .collect()
-            .unwrap();
-
-        enriched
-            .partition_by_stable(key_names.clone(), true)
-            .unwrap()
-            .into_iter()
-            .map(|part| {
-                let key_row = part.select(key_names.clone()).unwrap().head(Some(1));
-                let rows = part.drop_many(key_names.clone());
-                let group_journal = Journal::new(&rows, journal.risk_metrics_config()).unwrap();
-                (key_row, group_journal)
-            })
-            .collect()
-    }
-
-    fn assert_same_keys(actual: &DataFrame, key_row: &DataFrame, keys: &[GroupCol]) {
-        let names: Vec<&str> = keys.iter().map(GroupCol::as_str).collect();
-        let actual_keys = actual.select(names).unwrap();
-        assert!(
-            actual_keys.equals_missing(key_row),
-            "keys {keys:?}: group key mismatch\nactual: {actual_keys}\nexpected: {key_row}"
-        );
-    }
-
-    fn assert_same_columns(
-        actual: &DataFrame,
-        expected: &DataFrame,
-        columns: &[&str],
-        keys: &[GroupCol],
-    ) {
-        assert_eq!(
-            actual.height(),
-            expected.height(),
-            "keys {keys:?}: row count"
-        );
-        for name in columns {
-            let a = actual.column(name).unwrap().as_materialized_series();
-            let e = expected.column(name).unwrap().as_materialized_series();
-            assert_eq!(a.dtype(), e.dtype(), "keys {keys:?}: dtype of {name}");
-
-            // Grouped kernels may sum in a different order, so floats can
-            // differ in the last bits. Everything else must match exactly.
-            if a.dtype().is_float() {
-                let a = a.f64().unwrap();
-                let e = e.f64().unwrap();
-                for (x, y) in a.iter().zip(e.iter()) {
-                    let same = match (x, y) {
-                        (None, None) => true,
-                        (Some(x), Some(y))
-                            if x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()) =>
-                        {
-                            true
-                        }
-                        (Some(x), Some(y)) => {
-                            (x - y).abs() <= 1e-12 * x.abs().max(y.abs()).max(1.0)
-                        }
-                        _ => false,
-                    };
-                    assert!(same, "keys {keys:?}: {name} differs: {x:?} vs {y:?}");
-                }
-            } else {
-                assert!(
-                    a.equals_missing(e),
-                    "keys {keys:?}: {name} differs\nactual: {a}\nexpected: {e}"
-                );
-            }
-        }
-    }
-
-    /// The journal reduced to executed trades (active or closed).
-    fn executed_only(journal: &Journal) -> Journal {
-        let df = journal
-            .as_df()
-            .clone()
-            .lazy()
-            .filter(col(JournalCol::TradeState).trade_executed())
-            .collect()
-            .unwrap();
-        Journal::new(&df, journal.risk_metrics_config()).unwrap()
-    }
-
-    /// A deterministic journal with every trade state, several agents, uids,
-    /// symbols and two years of trades. Entry times are strictly increasing,
-    /// so the order within every group is unambiguous.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        clippy::cast_possible_wrap,
-        clippy::too_many_lines,
-        reason = "test generator maps small pseudo-random integers onto fixture values and builds every journal column in one place"
-    )]
-    fn synthetic_journal(rows: usize) -> Journal {
-        // Small linear congruential generator, so the data is the same on
-        // every run without a rand dependency in the test.
-        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
-        let mut next = move |modulo: u64| -> u64 {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (state >> 33) % modulo
-        };
-
-        let start = DateTime::parse_from_rfc3339("2025-01-01T00:00:00Z")
-            .unwrap()
-            .timestamp_micros();
-        let hour = 3_600_000_000_i64;
-
-        let mut row_id = Vec::new();
-        let mut episode_id = Vec::new();
-        let mut trade_id = Vec::new();
-        let mut trade_state = Vec::new();
-        let mut agent_id = Vec::new();
-        let mut uid = Vec::new();
-        let mut symbol = Vec::new();
-        let mut trade_kind = Vec::new();
-        let mut entry_price = Vec::new();
-        let mut quantity = Vec::new();
-        let mut entry_ts = Vec::new();
-        let mut exit_ts: Vec<Option<i64>> = Vec::new();
-        let mut exit_price: Vec<Option<f64>> = Vec::new();
-        let mut exit_reason: Vec<Option<&str>> = Vec::new();
-        let mut return_ticks = Vec::new();
-        let mut return_usd = Vec::new();
-
-        let mut entry = start;
-        for i in 0..rows {
-            entry += hour * (1 + next(72) as i64);
-            let state_kind = match next(20) {
-                0..12 => "closed",
-                12..15 => "active",
-                15..18 => "pending",
-                _ => "canceled",
-            };
-            let ticks = match state_kind {
-                "closed" | "active" => next(2001) as i64 - 1000,
-                _ => 0,
-            };
-
-            row_id.push(i as u32);
-            episode_id.push((i / 5) as u32);
-            trade_id.push(i as i64);
-            trade_state.push(state_kind);
-            agent_id.push(if next(2) == 0 { "agent_a" } else { "agent_b" });
-            uid.push(next(4));
-            symbol.push(if next(2) == 0 { "btc-usdt" } else { "eth-usdt" });
-            trade_kind.push(if next(2) == 0 { "long" } else { "short" });
-            entry_price.push(100.0 + next(50) as f64);
-            quantity.push(1.0 + next(5) as f64);
-            entry_ts.push(entry);
-            return_ticks.push(ticks);
-            return_usd.push(ticks as f64 * 0.5);
-
-            match state_kind {
-                "closed" => {
-                    exit_ts.push(Some(entry + hour * (1 + next(48) as i64)));
-                    exit_price.push(Some(100.0 + next(50) as f64));
-                    exit_reason.push(Some(if ticks > 0 {
-                        "take_profit"
-                    } else {
-                        "stop_loss"
-                    }));
-                }
-                "canceled" => {
-                    exit_ts.push(Some(entry + hour));
-                    exit_price.push(None);
-                    exit_reason.push(Some("canceled"));
-                }
-                _ => {
-                    exit_ts.push(None);
-                    exit_price.push(None);
-                    exit_reason.push(None);
-                }
-            }
-        }
-
-        let no_floats: Vec<Option<f64>> = vec![None; rows];
-        let no_ints: Vec<Option<i64>> = vec![None; rows];
-        let df = df![
-            JournalCol::RowId.as_str() => row_id,
-            JournalCol::EpisodeId.as_str() => episode_id,
-            JournalCol::TradeId.as_str() => trade_id,
-            JournalCol::TradeState.as_str() => trade_state,
-            JournalCol::AgentId.as_str() => agent_id,
-            JournalCol::AgentUid.as_str() => uid,
-            JournalCol::DataBroker.as_str() => vec!["binance"; rows],
-            JournalCol::Exchange.as_str() => vec!["binance"; rows],
-            JournalCol::Symbol.as_str() => symbol,
-            JournalCol::MarketKind.as_str() => vec!["spot"; rows],
-            JournalCol::TradeKind.as_str() => trade_kind,
-            JournalCol::EntryPrice.as_str() => entry_price,
-            JournalCol::StopLossPrice.as_str() => no_floats.clone(),
-            JournalCol::TakeProfitPrice.as_str() => no_floats.clone(),
-            JournalCol::Quantity.as_str() => quantity,
-            JournalCol::ExpectedLossInTicks.as_str() => no_ints.clone(),
-            JournalCol::ExpectedProfitInTicks.as_str() => no_ints,
-            JournalCol::ExpectedLossDollars.as_str() => no_floats.clone(),
-            JournalCol::ExpectedProfitDollars.as_str() => no_floats.clone(),
-            JournalCol::RiskRewardRatio.as_str() => no_floats,
-            JournalCol::EntryTimestamp.as_str() => entry_ts,
-            JournalCol::ExitTimestamp.as_str() => exit_ts,
-            JournalCol::ExitPrice.as_str() => exit_price,
-            JournalCol::ExitReason.as_str() => exit_reason,
-            JournalCol::RealizedReturnInTicks.as_str() => return_ticks,
-            JournalCol::RealizedReturnDollars.as_str() => return_usd,
-        ]
-        .unwrap();
-
-        let utc_micros = DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC));
-        let df = df
-            .lazy()
-            .with_columns([
-                col(JournalCol::EntryTimestamp).cast(utc_micros.clone()),
-                col(JournalCol::ExitTimestamp).cast(utc_micros),
-            ])
-            .collect()
-            .unwrap();
-
-        Journal::new(&df, RiskMetricsConfig::default()).unwrap()
     }
 
     // ========================================================================

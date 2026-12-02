@@ -1,24 +1,25 @@
 use std::sync::Arc;
 
-use polars::{
-    prelude::{
-        DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions,
-        TimeUnit, TimeZone, lit,
-    },
-    series::IsSorted,
+use polars::prelude::{
+    DataFrame, DataType, Expr, Field, PlSmallStr, Schema, SchemaRef, SortMultipleOptions, lit,
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
-    data::common::RiskMetricsConfig,
+    data::{common::RiskMetricsConfig, domain::utc_datetime_dtype},
     error::{ChapatyError, ChapatyResult, DataError},
     gym::trading::StateKind,
     report::{
         cumulative_returns::CumulativeReturns,
+        daily_returns::DailyReturns,
+        drawdown::Drawdowns,
         grouped::{GroupCol, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
+        monthly_returns::MonthlyReturns,
         portfolio_performance::PortfolioPerformance,
+        return_histogram::ReturnHistogram,
+        selection::Selection,
         trade_statistics::TradeStatistics,
     },
 };
@@ -48,7 +49,7 @@ use crate::{
 #[strum(serialize_all = "snake_case")]
 pub enum JournalCol {
     // === Identifiers ===
-    /// Row identifier for the journal entry (globally unique per row).
+    /// Unique identifier of the row, set by the [`Journal`].
     RowId,
     /// Identifier for the episode this trade occurred in.
     EpisodeId,
@@ -102,6 +103,10 @@ pub enum JournalCol {
     EntryTimestamp,
     /// The timestamp when the trade was exited.
     ExitTimestamp,
+    /// The time as of which the result of the trade is valued: the exit of a
+    /// closed trade, the last mark-to-market of an active one. Null if the
+    /// trade was never entered.
+    ValuationTimestamp,
 
     // === Realized outcomes ===
     /// The price at which the trade was exited.
@@ -111,6 +116,9 @@ pub enum JournalCol {
     /// The realized reward in native market price increments.
     RealizedReturnInTicks,
     /// The realized reward in dollars.
+    ///
+    /// For an active trade, this is the unrealized result at
+    /// [`JournalCol::ValuationTimestamp`].
     RealizedReturnDollars,
 }
 
@@ -137,9 +145,9 @@ impl TryFrom<JournalCol> for GroupCol {
                     "Cannot convert JournalCol::EntryTimestamp to GroupCol: ambiguous mapping (could be EntryYear, EntryQuarter, or EntryMonth)".to_string()
                 ).into())
             }
-            JournalCol::ExitTimestamp => {
+            JournalCol::ValuationTimestamp => {
                 Err(DataError::UnexpectedEnumVariant(
-                    "Cannot convert JournalCol::ExitTimestamp to GroupCol: ambiguous mapping (could be ExitYear, ExitQuarter, or ExitMonth)".to_string()
+                    "Cannot convert JournalCol::ValuationTimestamp to GroupCol: ambiguous mapping (could be ValuationYear, ValuationQuarter, or ValuationMonth)".to_string()
                 ).into())
             }
             // === Realized outcomes ===
@@ -156,6 +164,7 @@ impl TryFrom<JournalCol> for GroupCol {
             | JournalCol::ExpectedLossDollars
             | JournalCol::ExpectedProfitDollars
             | JournalCol::RiskRewardRatio
+            | JournalCol::ExitTimestamp
             | JournalCol::ExitPrice
             | JournalCol::RealizedReturnInTicks
             | JournalCol::RealizedReturnDollars => Err(DataError::UnexpectedEnumVariant(
@@ -184,7 +193,15 @@ impl JournalCol {
     }
 }
 
-/// The Journal struct acts as a wrapper around the analytical data.
+/// The trade journal of a backtest, with one row per trade.
+///
+/// Rows are always sorted by [`JournalCol::ValuationTimestamp`], oldest first,
+/// which is the order in which results count towards the account value. Trades
+/// valued at the same time are sorted by entry time. Trades that were never
+/// entered come last.
+///
+/// A trade that is still open at the end of its episode is not closed. It stays
+/// active, with its result at the last valuation.
 #[derive(Debug, Clone)]
 pub struct Journal {
     df: DataFrame,
@@ -232,6 +249,73 @@ impl Journal {
         self.try_into()
     }
 
+    /// Selects the latest, best and worst trades of this journal.
+    ///
+    /// # Errors
+    /// Returns an error if conversion to [`Selection`] fails.
+    pub fn selection(&self) -> ChapatyResult<Selection> {
+        self.try_into()
+    }
+
+    /// Profit and trade count per valuation day.
+    ///
+    /// # Errors
+    /// Returns an error if the trades cannot be aggregated.
+    pub fn daily_returns(&self) -> ChapatyResult<DailyReturns> {
+        self.try_into()
+    }
+
+    /// Profit and trade count per valuation month.
+    ///
+    /// # Errors
+    /// Returns an error if the trades cannot be aggregated.
+    pub fn monthly_returns(&self) -> ChapatyResult<MonthlyReturns> {
+        self.try_into()
+    }
+
+    /// A histogram of the realized profit of the closed trades.
+    ///
+    /// # Errors
+    /// Returns an error if the returns cannot be read or binned.
+    pub fn return_histogram(&self) -> ChapatyResult<ReturnHistogram> {
+        self.try_into()
+    }
+
+    /// Every drawdown of the trade by trade portfolio value.
+    ///
+    /// Rows are sorted by [`DrawdownCol::DepthPct`], largest first.
+    /// [`DrawdownCol::DepthUsd`] is not sorted, so its largest value can be in
+    /// a later row.
+    ///
+    /// The largest values of these two columns equal
+    /// [`PortfolioPerformanceCol::MaxRealizedDrawdownPct`] and
+    /// [`PortfolioPerformanceCol::MaxRealizedDrawdownUsd`] of
+    /// [`Journal::portfolio_performance`].
+    ///
+    /// [`DrawdownCol::DepthPct`]: crate::report::drawdown::DrawdownCol::DepthPct
+    /// [`DrawdownCol::DepthUsd`]: crate::report::drawdown::DrawdownCol::DepthUsd
+    /// [`PortfolioPerformanceCol::MaxRealizedDrawdownPct`]: crate::report::portfolio_performance::PortfolioPerformanceCol::MaxRealizedDrawdownPct
+    /// [`PortfolioPerformanceCol::MaxRealizedDrawdownUsd`]: crate::report::portfolio_performance::PortfolioPerformanceCol::MaxRealizedDrawdownUsd
+    ///
+    /// The report is saved as `drawdowns`. Set a file stem to keep it apart
+    /// from other drawdown reports in the same directory. The stem replaces the
+    /// whole name.
+    ///
+    /// ```no_run
+    /// # use chapaty::prelude::*;
+    /// # fn export(journal: &Journal) -> ChapatyResult<()> {
+    /// let config = FileConfig::default().with_file_stem("journal_drawdowns");
+    /// journal.drawdowns()?.to_file_sync(&config)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error if the portfolio values cannot be computed.
+    pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
+        self.try_into()
+    }
+
     pub const fn risk_metrics_config(&self) -> RiskMetricsConfig {
         self.risk_metrics_config
     }
@@ -245,23 +329,21 @@ impl Journal {
 }
 
 impl Journal {
+    /// A journal of the trades in `df`, which has every journal column except
+    /// [`JournalCol::RowId`]. The rows are sorted and then numbered.
     pub(crate) fn new(df: &DataFrame, config: RiskMetricsConfig) -> ChapatyResult<Self> {
         let sorted_df = df
             .sort(
-                [JournalCol::EntryTimestamp.as_str()],
-                SortMultipleOptions::default(),
+                [
+                    JournalCol::ValuationTimestamp.as_str(),
+                    JournalCol::EntryTimestamp.as_str(),
+                ],
+                SortMultipleOptions::default()
+                    .with_nulls_last(true)
+                    .with_maintain_order(true),
             )
+            .and_then(|sorted| sorted.with_row_index(JournalCol::RowId.into(), None))
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
-
-        sorted_df
-            .column(JournalCol::EntryTimestamp.as_str())
-            .ok()
-            .map(|s| s.is_sorted_flag() == IsSorted::Ascending)
-            .ok_or_else(|| {
-                ChapatyError::Data(DataError::DataFrame(
-                    "Journal must be sorted by entry timestamp".to_string(),
-                ))
-            })?;
 
         Ok(Self {
             df: sorted_df,
@@ -314,9 +396,9 @@ impl ToSchema for Journal {
                     | JournalCol::ExpectedProfitInTicks
                     | JournalCol::RealizedReturnInTicks => DataType::Int64,
 
-                    JournalCol::EntryTimestamp | JournalCol::ExitTimestamp => {
-                        DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-                    }
+                    JournalCol::EntryTimestamp
+                    | JournalCol::ExitTimestamp
+                    | JournalCol::ValuationTimestamp => utc_datetime_dtype(),
                 };
                 Field::new(col.into(), dtype)
             })
@@ -347,6 +429,10 @@ pub trait JournalExprExt {
     /// state.
     fn trade_executed(self) -> Expr;
 
+    /// Evaluates to true if the expression, meant to be
+    /// [`JournalCol::TradeState`], resolves to `state`.
+    fn trade_in_state(self, state: StateKind) -> Expr;
+
     /// Converts a boolean mask into a sum of occurrences.
     fn count_true(self) -> Expr;
 }
@@ -358,6 +444,10 @@ impl JournalExprExt for Expr {
             .or(self.eq(lit(StateKind::Closed.as_str())))
     }
 
+    fn trade_in_state(self, state: StateKind) -> Expr {
+        self.eq(lit(state.as_str()))
+    }
+
     fn count_true(self) -> Expr {
         self.cast(DataType::UInt32).sum()
     }
@@ -365,44 +455,13 @@ impl JournalExprExt for Expr {
 
 #[cfg(test)]
 mod test {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
-    use std::path::PathBuf;
-
-    use polars::prelude::{IntoLazy, LazyCsvReader, LazyFileListReader, PlRefPath, col};
+    use polars::{
+        df,
+        prelude::{IntoLazy, col},
+    };
 
     use super::*;
-
-    fn load_journal_fixture() -> Journal {
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture_path =
-            PathBuf::from(manifest_dir).join("tests/fixtures/report/input/journal.csv");
-
-        assert!(
-            fixture_path.exists(),
-            "Test fixture missing: {}",
-            fixture_path.display()
-        );
-
-        let schema = Journal::to_schema();
-        let df = LazyCsvReader::new(PlRefPath::new(
-            fixture_path
-                .to_str()
-                .expect("Invalid UTF-8 in fixture path"),
-        ))
-        .with_has_header(true)
-        .with_schema(Some(schema))
-        .with_try_parse_dates(true)
-        .finish()
-        .expect("Failed to create LazyFrame")
-        .collect()
-        .expect("Failed to collect DataFrame");
-
-        Journal::new(&df, RiskMetricsConfig::default()).expect("Failed to create Journal")
-    }
+    use crate::report::test_support::load_journal_fixture;
 
     #[test]
     fn test_journal_creation_and_schema_validation() {
@@ -464,5 +523,31 @@ mod test {
                 "Found unexecuted state in filtered results: {state}"
             );
         }
+    }
+
+    #[test]
+    fn test_journal_is_sorted_by_valuation_then_entry_time_and_then_numbered() {
+        // Trade 2 is still open, but valued before trade 1. Trades 3 and 4 are
+        // valued together. Trade 5 was never entered.
+        let trades = df![
+            JournalCol::TradeId.as_str() => [5_i64, 4, 3, 2, 1],
+            JournalCol::EntryTimestamp.as_str() => [0_i64, 4, 3, 2, 1],
+            JournalCol::ExitTimestamp.as_str() => [None, Some(9_i64), Some(9), None, Some(8)],
+            JournalCol::ValuationTimestamp.as_str() => [None, Some(9_i64), Some(9), Some(5), Some(8)],
+        ]
+        .unwrap();
+
+        let journal = Journal::new(&trades, RiskMetricsConfig::default()).unwrap();
+
+        let sorted = journal
+            .as_df()
+            .select([JournalCol::RowId.as_str(), JournalCol::TradeId.as_str()])
+            .unwrap();
+        let expected = df![
+            JournalCol::RowId.as_str() => [0_u32, 1, 2, 3, 4],
+            JournalCol::TradeId.as_str() => [2_i64, 1, 3, 4, 5],
+        ]
+        .unwrap();
+        assert_eq!(sorted, expected);
     }
 }

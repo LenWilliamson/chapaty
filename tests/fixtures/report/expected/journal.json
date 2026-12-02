@@ -1,6 +1,6 @@
 [
   {
-    "row_id": 1,
+    "row_id": 0,
     "episode_id": 1,
     "trade_id": 1,
     "trade_state": "closed",
@@ -22,13 +22,14 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2025-01-04T12:00:00+00:00",
     "exit_timestamp": "2025-01-04T14:00:00+00:00",
+    "valuation_timestamp": "2025-01-04T14:00:00+00:00",
     "exit_price": 51000.0,
     "exit_reason": "stop_loss",
     "realized_return_in_ticks": -1000,
     "realized_return_dollars": -1000.0
   },
   {
-    "row_id": 2,
+    "row_id": 1,
     "episode_id": 2,
     "trade_id": 1,
     "trade_state": "closed",
@@ -50,13 +51,14 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2025-02-01T10:00:00+00:00",
     "exit_timestamp": "2025-02-01T10:30:00+00:00",
+    "valuation_timestamp": "2025-02-01T10:30:00+00:00",
     "exit_price": 52500.0,
     "exit_reason": "stop_loss",
     "realized_return_in_ticks": -500,
     "realized_return_dollars": -500.0
   },
   {
-    "row_id": 3,
+    "row_id": 2,
     "episode_id": 3,
     "trade_id": 1,
     "trade_state": "closed",
@@ -78,13 +80,14 @@
     "risk_reward_ratio": 3.0,
     "entry_timestamp": "2025-03-15T09:00:00+00:00",
     "exit_timestamp": "2025-03-15T09:05:00+00:00",
+    "valuation_timestamp": "2025-03-15T09:05:00+00:00",
     "exit_price": 45000.0,
     "exit_reason": "stop_loss",
     "realized_return_in_ticks": 0,
     "realized_return_dollars": 0.0
   },
   {
-    "row_id": 4,
+    "row_id": 3,
     "episode_id": 3,
     "trade_id": 2,
     "trade_state": "closed",
@@ -106,13 +109,14 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2026-01-10T15:00:00+00:00",
     "exit_timestamp": "2026-01-10T18:00:00+00:00",
+    "valuation_timestamp": "2026-01-10T18:00:00+00:00",
     "exit_price": 2800.0,
     "exit_reason": "take_profit",
     "realized_return_in_ticks": 200,
     "realized_return_dollars": 2000.0
   },
   {
-    "row_id": 5,
+    "row_id": 4,
     "episode_id": 4,
     "trade_id": 1,
     "trade_state": "closed",
@@ -134,13 +138,14 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2026-02-20T12:00:00+00:00",
     "exit_timestamp": "2026-02-20T12:30:00+00:00",
+    "valuation_timestamp": "2026-02-20T12:30:00+00:00",
     "exit_price": 3100.0,
     "exit_reason": "take_profit",
     "realized_return_in_ticks": 100,
     "realized_return_dollars": 500.0
   },
   {
-    "row_id": 6,
+    "row_id": 5,
     "episode_id": 5,
     "trade_id": 1,
     "trade_state": "active",
@@ -162,13 +167,14 @@
     "risk_reward_ratio": 5.0,
     "entry_timestamp": "2026-05-02T08:00:00+00:00",
     "exit_timestamp": null,
+    "valuation_timestamp": "2026-05-02T16:00:00+00:00",
     "exit_price": null,
     "exit_reason": null,
     "realized_return_in_ticks": 2000,
     "realized_return_dollars": 1000.0
   },
   {
-    "row_id": 7,
+    "row_id": 6,
     "episode_id": 6,
     "trade_id": 1,
     "trade_state": "pending",
@@ -190,13 +196,14 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2026-06-01T10:00:00+00:00",
     "exit_timestamp": null,
+    "valuation_timestamp": null,
     "exit_price": null,
     "exit_reason": null,
     "realized_return_in_ticks": 0,
     "realized_return_dollars": 0.0
   },
   {
-    "row_id": 8,
+    "row_id": 7,
     "episode_id": 7,
     "trade_id": 1,
     "trade_state": "canceled",
@@ -218,6 +225,7 @@
     "risk_reward_ratio": 2.0,
     "entry_timestamp": "2026-06-02T10:00:00+00:00",
     "exit_timestamp": "2026-06-02T10:05:00+00:00",
+    "valuation_timestamp": null,
     "exit_price": null,
     "exit_reason": "canceled",
     "realized_return_in_ticks": 0,

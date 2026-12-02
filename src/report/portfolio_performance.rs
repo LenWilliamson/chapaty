@@ -3,7 +3,8 @@ use std::sync::Arc;
 use polars::{
     frame::DataFrame,
     prelude::{
-        DataType, Expr, Field, IntoLazy, PlSmallStr, QuantileMethod, Schema, SchemaRef, col, lit,
+        DataType, Expr, Field, FillNullStrategy, IntoLazy, Null, PlSmallStr, QuantileMethod,
+        Schema, SchemaRef, col, lit, when,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -13,10 +14,8 @@ use crate::{
     data::common::RiskMetricsConfig,
     error::{ChapatyError, ChapatyResult},
     report::{
-        cumulative_returns::{
-            cumulative_realized_return_usd_expr, peak_cumulative_return_usd_expr,
-        },
-        grouped::GroupedJournal,
+        cumulative_returns::{account_value_expr, peak_cumulative_return_usd_expr},
+        grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         journal::{ExprDefineExt, Journal, JournalCol, JournalExprExt},
         polars_ext::{ExprExt, polars_to_chapaty_error},
@@ -47,6 +46,7 @@ impl PortfolioPerformance {
         self.get(metric, 0)
     }
 }
+
 impl Default for PortfolioPerformance {
     fn default() -> Self {
         let df = DataFrame::empty_with_schema(&Self::to_schema());
@@ -146,7 +146,12 @@ impl TryFrom<&GroupedJournal<'_>> for PortfolioPerformance {
 
     fn try_from(gj: &GroupedJournal) -> ChapatyResult<Self> {
         let cfg = gj.source().risk_metrics_config();
-        let df = gj.lazy().agg(exprs(cfg)).collect().map_err(convert_err)?;
+        let df = gj
+            .lazy_group_by_stable()
+            .agg(exprs(cfg))
+            .sort_by_group_keys(&gj.key_cols())
+            .collect()
+            .map_err(convert_err)?;
 
         Ok(Self { df })
     }
@@ -156,13 +161,13 @@ impl TryFrom<&GroupedJournal<'_>> for PortfolioPerformance {
     clippy::too_many_lines,
     reason = "assembles the complete set of Polars risk-metric expressions in one place so the metric definitions stay together"
 )]
-fn exprs(cfg: RiskMetricsConfig) -> Vec<Expr> {
+fn exprs(cfg: RiskMetricsConfig) -> [Expr; PortfolioPerformanceCol::COUNT] {
     let return_col = JournalCol::RealizedReturnDollars;
     let exit_reason_col = JournalCol::ExitReason;
     let trade_state_col = JournalCol::TradeState;
     let init_val = cfg.initial_portfolio_value();
 
-    vec![
+    [
         // === Profitability ===
         net_profit_expr(return_col, trade_state_col)
             .define_as(PortfolioPerformanceCol::NetProfit, DataType::Float64),
@@ -295,13 +300,16 @@ fn net_profit_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr 
         .sum()
 }
 
-pub fn avg_trade_profit_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+pub(crate) fn avg_trade_profit_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
     col(return_col)
         .filter(col(trade_state_col).trade_executed())
         .mean()
 }
 
-pub fn expected_value_per_trade_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+pub(crate) fn expected_value_per_trade_expr(
+    return_col: JournalCol,
+    trade_state_col: JournalCol,
+) -> Expr {
     col(return_col)
         .filter(col(trade_state_col).trade_executed())
         .mean()
@@ -480,7 +488,7 @@ fn trade_recovery_factor_expr(
 // ================================================================================================
 fn max_realized_drawdown_usd_expr(initial_value: u32) -> Expr {
     // 1. Cumulative return (equity curve)
-    let cum_returns = cumulative_realized_return_usd_expr(initial_value);
+    let cum_returns = account_value_expr(initial_value);
 
     // 2. Rolling maximum (high water mark)
     let running_max = peak_cumulative_return_usd_expr(initial_value);
@@ -497,7 +505,7 @@ fn max_realized_drawdown_pct_expr(initial_value: u32) -> Expr {
     let running_peak = peak_cumulative_return_usd_expr(initial_value);
 
     // 2. Calculate the current equity for every row
-    let current_equity = cumulative_realized_return_usd_expr(initial_value);
+    let current_equity = account_value_expr(initial_value);
 
     // 3. Calculate Drawdown % for every row: (Peak - Current) / Peak
     let drawdown_pct = (running_peak.clone() - current_equity).safe_div(running_peak, Some(0.0)); // Avoid div by zero
@@ -542,7 +550,10 @@ fn lower_quantile_trade_return_expr(return_col: JournalCol, trade_state_col: Jou
     quantile_return_expr_by_subset(return_col, trade_state_col, 0.25, TradeSubset::All)
 }
 
-pub fn median_trade_return_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+pub(crate) fn median_trade_return_expr(
+    return_col: JournalCol,
+    trade_state_col: JournalCol,
+) -> Expr {
     quantile_return_expr_by_subset(return_col, trade_state_col, 0.5, TradeSubset::All)
 }
 
@@ -622,6 +633,7 @@ fn largest_loss_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Exp
 // ================================================================================================
 // === Unrealized ===
 // ================================================================================================
+
 fn unrealized_win_profit_expr(
     exit_reason_col: JournalCol,
     return_col: JournalCol,
@@ -774,9 +786,9 @@ fn excess_return_expr(
 
 /// Computes the average number of trades per year based on timestamp duration.
 ///
-/// Uses the difference between earliest entry and latest exit timestamp to
-/// derive total backtest duration in seconds and converts that to fractional
-/// years.
+/// Uses the difference between the earliest entry and the latest valuation
+/// timestamp to derive total backtest duration in seconds and converts that to
+/// fractional years.
 ///
 /// This value is used to annualize per-trade metrics like Sharpe or Sortino.
 fn n_trades_per_year_expr() -> Expr {
@@ -784,52 +796,65 @@ fn n_trades_per_year_expr() -> Expr {
 
     // Get duration in days first, then convert to years
     let start_ts = col(JournalCol::EntryTimestamp).min();
-    let end_ts = col(JournalCol::ExitTimestamp).max();
+    let end_ts = col(JournalCol::ValuationTimestamp).max();
 
     // Duration in days
     let duration_sec = (end_ts - start_ts).dt().total_seconds(true);
     let duration_years = duration_sec.cast(DataType::Float64) / lit(seconds_in_year);
 
     // Total trades / duration = trades per year
-    executed_trade_count_expr(JournalCol::TradeState).cast(DataType::Float64) / duration_years
+    executed_trade_count_expr().cast(DataType::Float64) / duration_years
 }
 
 fn n_trades_per_year_sqrt_expr() -> Expr {
     n_trades_per_year_expr().sqrt()
 }
 
-/// Computes the per-trade percentage return based on cumulative equity curve.
+/// Computes the per-trade percentage return based on the account value.
 ///
 /// Returns are defined as:
 /// ```text
-/// pct_return_i = pnl_i / previous_equity_i
+/// pct_return_i = pnl_i / base_i
 /// ```
 ///
 /// Where:
 /// - `pnl_i` is the profit/loss of the i-th trade in USD.
-/// - `previous_equity_i` is the equity *before* the i-th trade, defined as:
-///   `initial_value + sum of PnLs from all prior trades`.
-/// - For the first trade, `previous_equity = initial_value`.
+/// - `base_i` is the account value just before the trade's valuation time: the
+///   value reached at the previous valuation time. Trades valued at the same
+///   time all use this same base.
+/// - For the first valuation time, `base = initial_value`.
 ///
-/// If `previous_equity_i == 0`, returns `0.0` to avoid division-by-zero.
+/// If `base_i == 0`, returns `0.0` to avoid division-by-zero.
 ///
 /// # Requirements
-/// - The input `DataFrame` must be sorted chronologically by trade.
-/// - `return_col` must contain **per-trade realized `PnL`** (in USD), not
-///   cumulative.
+/// - The rows must be in journal order.
+/// - `return_col` must contain **per-trade `PnL`** (in USD), not cumulative.
 ///
 /// # Arguments
-/// - `return_col`: Column of per-trade `PnL` (realized return in USD).
+/// - `return_col`: Column of per-trade `PnL` in USD.
 /// - `initial_value`: Starting portfolio value (cannot be negative).
 ///
 /// # Returns
 /// An `Expr` computing the per-trade percentage return.
 fn pct_trade_returns_expr(return_col: JournalCol, initial_value: u32) -> Expr {
     let pnl_expr = col(return_col);
-    let equity_curve = cumulative_realized_return_usd_expr(initial_value);
-    let prev_equity = equity_curve.shift(lit(1)).fill_null(lit(initial_value));
 
-    pnl_expr.safe_div(prev_equity, Some(0.0))
+    pnl_expr.safe_div(base_account_value_expr(initial_value), Some(0.0))
+}
+
+/// The `AccountValue` before the results of a valuation time are added: the
+/// value of the previous valuation time, or the starting capital.
+fn base_account_value_expr(initial_value: u32) -> Expr {
+    let time = col(JournalCol::ValuationTimestamp);
+    let is_first_of_time = time.clone().neq(time.shift(lit(1))).fill_null(lit(true));
+    let previous = account_value_expr(initial_value)
+        .shift(lit(1))
+        .fill_null(lit(f64::from(initial_value)));
+
+    when(is_first_of_time)
+        .then(previous)
+        .otherwise(lit(Null {}))
+        .fill_null_with_strategy(FillNullStrategy::Forward(None))
 }
 
 fn quantile_return_expr_by_subset(
@@ -993,7 +1018,11 @@ pub enum PortfolioPerformanceCol {
     TradeRecoveryFactor,
 
     // === Risk measures ===
+    /// The largest drop of the account value from its high, in dollars. Active
+    /// trades count with their result at their last valuation.
     MaxRealizedDrawdownUsd,
+    /// The largest drop of the account value as a share of its high. Active
+    /// trades count with their result at their last valuation.
     MaxRealizedDrawdownPct,
 
     // === Win/loss structure ===
@@ -1074,48 +1103,12 @@ impl PortfolioPerformanceCol {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
-    use std::{collections::HashSet, path::PathBuf};
+    use std::collections::HashSet;
 
-    use polars::prelude::{LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt};
+    use polars::{df, prelude::SchemaExt};
 
     use super::*;
-
-    // ========================================================================
-    // Helper: Load Journal Fixture
-    // ========================================================================
-
-    fn load_journal_fixture() -> Journal {
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture_path =
-            PathBuf::from(manifest_dir).join("tests/fixtures/report/input/journal.csv");
-
-        assert!(
-            fixture_path.exists(),
-            "Test fixture missing: {}",
-            fixture_path.display()
-        );
-
-        let schema = Journal::to_schema();
-        let df = LazyCsvReader::new(PlRefPath::new(
-            fixture_path
-                .to_str()
-                .expect("Invalid UTF-8 in fixture path"),
-        ))
-        .with_has_header(true)
-        .with_schema(Some(schema))
-        .with_try_parse_dates(true)
-        .finish()
-        .expect("Failed to create LazyFrame")
-        .collect()
-        .expect("Failed to collect DataFrame");
-
-        Journal::new(&df, RiskMetricsConfig::default()).expect("Failed to create Journal")
-    }
+    use crate::report::test_support::load_journal_fixture;
 
     // ========================================================================
     // Test: Journal to PortfolioPerformance Conversion
@@ -1153,7 +1146,7 @@ mod tests {
         let perf = PortfolioPerformance::try_from(&journal).expect("Conversion failed");
         let df = perf.as_df();
 
-        let expected_columns: Vec<_> = PortfolioPerformanceCol::iter().collect();
+        let expected_columns = PortfolioPerformanceCol::iter().collect::<Vec<_>>();
 
         for col in &expected_columns {
             assert!(
@@ -1178,8 +1171,8 @@ mod tests {
                     .iter()
                     .map(std::string::ToString::to_string)
                     .collect::<HashSet<_>>();
-                let missing: Vec<_> = expected.difference(&actual).cloned().collect();
-                let extra: Vec<_> = actual.difference(&expected).cloned().collect();
+                let missing = expected.difference(&actual).cloned().collect::<Vec<_>>();
+                let extra = actual.difference(&expected).cloned().collect::<Vec<_>>();
                 (missing, extra)
             }
         );
@@ -1413,13 +1406,14 @@ mod tests {
             .expect("Missing value");
 
         // With cumulative returns [9000, 8500, 8500, 10500, 11000, 12000],
-        // peak at each step: [9000, 9000, 9000, 10500, 11000, 12000]
-        // drawdowns: [0, 500, 500, 0, 0, 0]
-        // Max drawdown: 500
+        // and an initial capital of 10000,
+        // peak at each step: [10000, 10000, 10000, 10500, 11000, 12000]
+        // drawdowns: [1000, 1500, 1500, 0, 0, 0]
+        // Max drawdown: 1500
         assert_f64_eq!(
             max_dd_usd,
-            500.0,
-            "Max drawdown USD should be 500 (peak 9000, trough 8500)"
+            1500.0,
+            "Max drawdown USD should be 1500 (peak 10000, trough 8500)"
         );
 
         let max_dd_pct = df
@@ -1430,10 +1424,10 @@ mod tests {
             .get(0)
             .expect("Missing value");
 
-        // Max drawdown %: 500 / 9000 = 0.0555...
+        // Max drawdown %: 1500 / 10000 = 0.15
         assert!(
-            (max_dd_pct - 0.0556).abs() < 0.001,
-            "Max drawdown % should be ~5.56%, got {max_dd_pct}"
+            (max_dd_pct - 0.15).abs() < 0.001,
+            "Max drawdown % should be 15%, got {max_dd_pct}"
         );
     }
 
@@ -1605,9 +1599,7 @@ mod tests {
 
     #[test]
     fn test_empty_journal() {
-        let empty_df = DataFrame::empty_with_schema(&Journal::to_schema());
-        let journal = Journal::new(&empty_df, RiskMetricsConfig::default())
-            .expect("Failed to create empty Journal");
+        let journal = Journal::default();
 
         let result = PortfolioPerformance::try_from(&journal);
         assert!(result.is_ok(), "Should handle empty Journal");
@@ -1704,11 +1696,43 @@ mod tests {
             .get(0)
             .expect("Missing value");
 
-        // Recovery factor = net_profit / max_drawdown = 2000 / 500 = 4.0
+        // Recovery factor = net_profit / max_drawdown = 2000 / 1500
         assert_f64_eq!(
             recovery,
-            4.0,
-            "Recovery factor should be 4.0 (2000 profit / 500 drawdown)"
+            2000.0 / 1500.0,
+            "Recovery factor should be 2000 profit / 1500 drawdown"
         );
+    }
+
+    #[test]
+    fn test_trades_valued_at_the_same_time_count_as_one_account_value() {
+        // Both results arrive together, so the account value never moves.
+        let trades = df![
+            JournalCol::TradeState.as_str() => ["closed", "closed"],
+            JournalCol::EntryTimestamp.as_str() => [0_i64, 1],
+            JournalCol::ValuationTimestamp.as_str() => [2_i64, 2],
+            JournalCol::RealizedReturnDollars.as_str() => [500.0, -500.0],
+        ]
+        .unwrap();
+
+        let values = trades
+            .lazy()
+            .select([
+                account_value_expr(10_000).alias("account_value"),
+                pct_trade_returns_expr(JournalCol::RealizedReturnDollars, 10_000)
+                    .alias("trade_return"),
+                max_realized_drawdown_usd_expr(10_000).alias("max_drawdown"),
+            ])
+            .collect()
+            .unwrap();
+
+        // Both returns use the account value before this time as their base.
+        let expected = df![
+            "account_value" => [10_000.0, 10_000.0],
+            "trade_return" => [0.05, -0.05],
+            "max_drawdown" => [0.0, 0.0],
+        ]
+        .unwrap();
+        assert_eq!(values, expected);
     }
 }

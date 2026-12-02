@@ -92,19 +92,16 @@ fn pre_compute_overnight_range(session: SessionWindow, lf: LazyFrame) -> LazyFra
 #[cfg(test)]
 mod tests {
     #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
         clippy::print_stdout,
         clippy::similar_names,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
+        reason = "tests print diagnostics and use closely related names for fixtures"
     )]
     use std::path::PathBuf;
 
-    use polars::prelude::{
-        DataType, LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt, TimeUnit,
-    };
+    use polars::prelude::{LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt};
 
     use super::*;
+    use crate::data::domain::utc_datetime_dtype;
 
     // ============================================================================
     // Test Fixtures & Helpers
@@ -130,10 +127,7 @@ mod tests {
                 col("quantity").alias(CanonicalCol::Volume.as_str()),
                 col("quote_asset_quantity").alias(CanonicalCol::QuoteAssetVolume.as_str()),
                 col("trade_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::PointInTime.as_str()),
                 col("is_buyer_maker").alias(CanonicalCol::IsBuyerMaker.as_str()),
                 col("is_best_match").alias(CanonicalCol::IsBestMatch.as_str()),

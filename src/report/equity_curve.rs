@@ -1,18 +1,23 @@
 use std::sync::Arc;
 
+use chrono::{DateTime, NaiveDate};
 use polars::{
+    datatypes::TimeUnit,
     prelude::{
         ClosedWindow, DataFrame, DataType, Duration, DynamicGroupOptions, Field, IntoLazy,
-        PlSmallStr, Schema, SchemaRef, SortMultipleOptions, TimeUnit, TimeZone, all, col,
+        PlSmallStr, Schema, SchemaRef, SortMultipleOptions, all, col,
     },
-    series::IsSorted,
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
+    data::{common::RiskMetricsConfig, domain::utc_datetime_dtype},
     error::{ChapatyError, ChapatyResult, DataError},
-    report::io::{Report, ReportName, ToSchema},
+    report::{
+        drawdown::Drawdowns,
+        io::{Report, ReportName, ToSchema},
+    },
 };
 
 #[derive(
@@ -33,7 +38,7 @@ use crate::{
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum EquityCurveCol {
-    /// Row identifier for the journal entry (globally unique per row).
+    /// Unique identifier of the row, set by the [`EquityCurveReport`].
     RowId,
     /// Identifier for the episode this trade occurred in.
     EpisodeId,
@@ -70,9 +75,55 @@ impl EquityCurveCol {
 #[derive(Debug, Clone)]
 pub struct EquityCurveReport {
     df: DataFrame,
+    risk_metrics_config: RiskMetricsConfig,
 }
 
 impl EquityCurveReport {
+    /// Every drawdown of the equity curve, open positions included.
+    ///
+    /// Rows are sorted by [`DrawdownCol::DepthPct`], largest first.
+    /// [`DrawdownCol::DepthUsd`] is not sorted, so its largest value can be in
+    /// a later row.
+    ///
+    /// The report is saved as `drawdowns`. Set a file stem to keep it apart
+    /// from other drawdown reports in the same directory. The stem replaces the
+    /// whole name.
+    ///
+    /// ```no_run
+    /// # use chapaty::prelude::*;
+    /// # fn export(curve: &EquityCurveReport) -> ChapatyResult<()> {
+    /// let config = FileConfig::default().with_file_stem("equity_curve_drawdowns");
+    /// curve.drawdowns()?.to_file_sync(&config)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [`DrawdownCol::DepthPct`]: crate::report::drawdown::DrawdownCol::DepthPct
+    /// [`DrawdownCol::DepthUsd`]: crate::report::drawdown::DrawdownCol::DepthUsd
+    ///
+    /// # Errors
+    /// Returns an error if the curve cannot be read.
+    pub fn drawdowns(&self) -> ChapatyResult<Drawdowns> {
+        self.try_into()
+    }
+
+    /// The UTC day of the first row, or `None` if the curve is empty.
+    #[must_use]
+    pub fn first_date(&self) -> Option<NaiveDate> {
+        self.date_at(0)
+    }
+
+    /// The UTC day of the last row, or `None` if the curve is empty.
+    #[must_use]
+    pub fn last_date(&self) -> Option<NaiveDate> {
+        self.date_at(self.df.height().checked_sub(1)?)
+    }
+
+    #[must_use]
+    pub const fn risk_metrics_config(&self) -> RiskMetricsConfig {
+        self.risk_metrics_config
+    }
+
     /// Downsamples the equity curve to End-Of-Day (EOD) resolution.
     ///
     /// This reduces memory and file size by retaining only the final
@@ -124,11 +175,47 @@ impl EquityCurveReport {
             ])
             .select([all().exclude_cols([BUCKET_ALIAS]).as_expr()])
             .collect()
-            .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?
-            .with_row_index(EquityCurveCol::RowId.into(), None)
             .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
 
-        Self::new(&eod_df)
+        Self::new(&eod_df, self.risk_metrics_config)
+    }
+}
+
+impl EquityCurveReport {
+    /// An equity curve of the values in `df`, which has every equity curve
+    /// column except [`EquityCurveCol::RowId`]. The rows are sorted by time,
+    /// equal times keep their order, and then numbered.
+    pub(crate) fn new(df: &DataFrame, config: RiskMetricsConfig) -> ChapatyResult<Self> {
+        let sorted_df = df
+            .sort(
+                [EquityCurveCol::Timestamp],
+                SortMultipleOptions::default().with_maintain_order(true),
+            )
+            .and_then(|sorted| sorted.with_row_index(EquityCurveCol::RowId.into(), None))
+            .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
+
+        Ok(Self {
+            df: sorted_df,
+            risk_metrics_config: config,
+        })
+    }
+}
+
+impl EquityCurveReport {
+    /// The UTC day of the row at `index`. Rows are in time order.
+    fn date_at(&self, index: usize) -> Option<NaiveDate> {
+        if index >= self.df.height() {
+            return None;
+        }
+        let column = self.df.column(EquityCurveCol::Timestamp.as_str()).ok()?;
+        let ca = column.datetime().ok()?;
+        let raw: i64 = ca.phys.get(index)?;
+        let dt = match ca.time_unit() {
+            TimeUnit::Milliseconds => DateTime::from_timestamp_millis(raw)?,
+            TimeUnit::Microseconds => DateTime::from_timestamp_micros(raw)?,
+            TimeUnit::Nanoseconds => DateTime::from_timestamp_nanos(raw),
+        };
+        Some(dt.date_naive())
     }
 }
 
@@ -148,30 +235,13 @@ impl Report for EquityCurveReport {
     }
 }
 
-impl EquityCurveReport {
-    pub(crate) fn new(df: &DataFrame) -> ChapatyResult<Self> {
-        let sorted_df = df
-            .sort([EquityCurveCol::Timestamp], SortMultipleOptions::default())
-            .map_err(|e| ChapatyError::Data(DataError::DataFrame(e.to_string())))?;
-
-        sorted_df
-            .column(EquityCurveCol::Timestamp.as_str())
-            .ok()
-            .map(|s| s.is_sorted_flag() == IsSorted::Ascending)
-            .ok_or_else(|| {
-                ChapatyError::Data(DataError::DataFrame(
-                    "Equity curve report must be sorted by timestamp".to_string(),
-                ))
-            })?;
-
-        Ok(Self { df: sorted_df })
-    }
-}
-
 impl Default for EquityCurveReport {
     fn default() -> Self {
         let df = DataFrame::empty_with_schema(&Self::to_schema());
-        Self { df }
+        Self {
+            df,
+            risk_metrics_config: RiskMetricsConfig::default(),
+        }
     }
 }
 
@@ -181,9 +251,7 @@ impl ToSchema for EquityCurveReport {
             .map(|col| {
                 let dtype = match col {
                     EquityCurveCol::RowId | EquityCurveCol::EpisodeId => DataType::UInt32,
-                    EquityCurveCol::Timestamp => {
-                        DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-                    }
+                    EquityCurveCol::Timestamp => utc_datetime_dtype(),
                     EquityCurveCol::PortfolioValue => DataType::Float64,
                 };
                 Field::new(col.into(), dtype)
@@ -195,11 +263,6 @@ impl ToSchema for EquityCurveReport {
 
 #[cfg(test)]
 mod test {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
     use std::path::PathBuf;
 
     use chrono::{DateTime, Utc};
@@ -218,10 +281,7 @@ mod test {
     /// Casts the mock integer timestamp column into the strict Datetime schema.
     fn format_mock_df(df: DataFrame) -> DataFrame {
         df.lazy()
-            .with_column(col(EquityCurveCol::Timestamp).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(TimeZone::UTC),
-            )))
+            .with_column(col(EquityCurveCol::Timestamp).cast(utc_datetime_dtype()))
             .collect()
             .unwrap()
     }
@@ -236,18 +296,20 @@ mod test {
                 .expect("Failed to convert input file path to string"),
         );
 
-        let schema = EquityCurveReport::to_schema();
+        // The report numbers the rows, so the input has no row ids.
+        let mut schema = Arc::unwrap_or_clone(EquityCurveReport::to_schema());
+        schema.shift_remove(EquityCurveCol::RowId.as_str());
         let df = LazyCsvReader::new(path)
             .with_has_header(true)
-            .with_schema(Some(schema))
+            .with_schema(Some(Arc::new(schema)))
             .with_try_parse_dates(true)
             .finish()
             .expect("Failed to create LazyFrame from CSV")
             .collect()
             .expect("Failed to collect DataFrame from LazyFrame");
 
-        let equity_curve =
-            EquityCurveReport::new(&df).expect("Failed to create EquityCurveReport from DataFrame");
+        let equity_curve = EquityCurveReport::new(&df, RiskMetricsConfig::default())
+            .expect("Failed to create EquityCurveReport from DataFrame");
         let df = &equity_curve.as_df();
 
         let current_schema = df.schema();
@@ -297,7 +359,6 @@ mod test {
     fn test_equity_curve_into_eod() {
         let input_df = format_mock_df(
             df![
-                EquityCurveCol::RowId => [0_u32, 1, 2, 3, 4],
                 EquityCurveCol::EpisodeId => [1_u32, 1, 1, 1, 1],
                 EquityCurveCol::Timestamp => [
                     ts_micros("2026-04-19T00:00:00Z"), // Day 0 Boundary
@@ -328,7 +389,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -342,7 +404,6 @@ mod test {
     fn test_equity_curve_into_eod_episode_boundary() {
         let input_df = format_mock_df(
             df![
-                EquityCurveCol::RowId => [0_u32, 1, 2, 3, 4, 5],
                 EquityCurveCol::EpisodeId => [
                     1_u32, // Ep 1
                     1,    // Ep 1
@@ -385,7 +446,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -403,7 +465,6 @@ mod test {
         // current day.
         let input_df = format_mock_df(
             df![
-                EquityCurveCol::RowId => [0_u32, 1, 2, 3],
                 EquityCurveCol::EpisodeId => [1_u32, 1, 1, 1],
                 EquityCurveCol::Timestamp => [
                     ts_micros("2026-04-19T23:59:59.999999Z"), // 1µs BEFORE midnight
@@ -431,7 +492,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -448,7 +510,6 @@ mod test {
     fn test_equity_curve_into_eod_sparse_data() {
         let input_df = format_mock_df(
             df![
-                EquityCurveCol::RowId => [0_u32, 1, 2, 3],
                 EquityCurveCol::EpisodeId => [1_u32, 1, 1, 1],
                 EquityCurveCol::Timestamp => [
                     ts_micros("2026-04-24T10:00:00Z"), // Friday
@@ -476,7 +537,8 @@ mod test {
             .unwrap(),
         );
 
-        let report = EquityCurveReport::new(&input_df).expect("Failed to create report");
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
         let eod_df = report
             .into_eod()
             .expect("Failed to downsample to EOD")
@@ -484,5 +546,69 @@ mod test {
             .clone();
 
         assert_eq!(eod_df, expected_df, "Sparse data EOD aggregation failed");
+    }
+
+    #[test]
+    fn test_equity_curve_first_and_last_date() {
+        let input_df = format_mock_df(
+            df![
+                EquityCurveCol::EpisodeId => [0_u32, 0, 0],
+                EquityCurveCol::Timestamp => [
+                    ts_micros("2026-01-03T10:00:00Z"),
+                    ts_micros("2026-01-01T23:00:00Z"),
+                    ts_micros("2026-01-02T12:00:00Z"),
+                ],
+                EquityCurveCol::PortfolioValue => [1.0, 2.0, 3.0]
+            ]
+            .unwrap(),
+        );
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
+
+        assert_eq!(report.first_date(), NaiveDate::from_ymd_opt(2026, 1, 1));
+        assert_eq!(report.last_date(), NaiveDate::from_ymd_opt(2026, 1, 3));
+    }
+
+    #[test]
+    fn test_equity_curve_first_and_last_date_empty() {
+        let report = EquityCurveReport::default();
+
+        assert_eq!(report.first_date(), None);
+        assert_eq!(report.last_date(), None);
+    }
+
+    #[test]
+    fn test_equity_curve_is_sorted_by_time_and_then_numbered() {
+        let input_df = format_mock_df(
+            df![
+                EquityCurveCol::EpisodeId => [0_u32, 0, 1],
+                EquityCurveCol::Timestamp => [
+                    ts_micros("2026-01-01T12:00:00Z"),
+                    ts_micros("2026-01-01T10:00:00Z"),
+                    ts_micros("2026-01-01T12:00:00Z"),
+                ],
+                EquityCurveCol::PortfolioValue => [10.0, 5.0, 20.0]
+            ]
+            .unwrap(),
+        );
+
+        let expected_df = format_mock_df(
+            df![
+                EquityCurveCol::RowId => [0_u32, 1, 2],
+                EquityCurveCol::EpisodeId => [0_u32, 0, 1],
+                EquityCurveCol::Timestamp => [
+                    ts_micros("2026-01-01T10:00:00Z"),
+                    ts_micros("2026-01-01T12:00:00Z"),
+                    ts_micros("2026-01-01T12:00:00Z"),
+                ],
+                EquityCurveCol::PortfolioValue => [5.0, 10.0, 20.0]
+            ]
+            .unwrap(),
+        );
+
+        let report = EquityCurveReport::new(&input_df, RiskMetricsConfig::default())
+            .expect("Failed to create report");
+
+        assert_eq!(report.as_df(), &expected_df);
     }
 }

@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use polars::prelude::{DataType, Field, PlSmallStr, Schema, SchemaRef, TimeUnit, TimeZone};
+use polars::prelude::{DataType, Field, PlSmallStr, Schema, SchemaRef};
 use strum::{AsRefStr, Display, EnumString, IntoStaticStr};
+
+use crate::data::domain::utc_datetime_dtype;
 
 /// The standardized vocabulary for all Chapaty market data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumString, IntoStaticStr, AsRefStr)]
@@ -206,9 +208,7 @@ impl CanonicalCol {
             Self::Date | Self::SessionDate => DataType::Date,
 
             // Time
-            Self::PointInTime | Self::OpenTimestamp => {
-                DataType::Datetime(TimeUnit::Microseconds, Some(TimeZone::UTC))
-            }
+            Self::PointInTime | Self::OpenTimestamp => utc_datetime_dtype(),
 
             // Booleans
             Self::IsBuyerMaker | Self::IsBestMatch => DataType::Boolean,

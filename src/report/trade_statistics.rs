@@ -4,17 +4,18 @@ use polars::{
     frame::DataFrame,
     prelude::{
         DataType, Expr, Field, FillNullStrategy, IntoLazy, Null, PlSmallStr, QuantileMethod,
-        Schema, SchemaRef, TimeUnit, col, lit, when,
+        Schema, SchemaRef, col, lit, when,
     },
 };
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumCount, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
+    data::domain::TIME_UNIT,
     error::{ChapatyError, ChapatyResult},
     gym::trading::types::{StateKind, TradeKind},
     report::{
-        grouped::GroupedJournal,
+        grouped::{GroupedFrameExt, GroupedJournal},
         io::{Report, ReportName, ToSchema, generate_dynamic_base_name},
         journal::{ExprDefineExt, Journal, JournalCol, JournalExprExt},
         polars_ext::polars_to_chapaty_error,
@@ -57,6 +58,8 @@ impl ToSchema for TradeStatistics {
                     TradeStatCol::WinningTradeCount
                     | TradeStatCol::LosingTradeCount
                     | TradeStatCol::TotalTradeCount
+                    | TradeStatCol::CleanWinningTradeCount
+                    | TradeStatCol::CleanLosingTradeCount
                     | TradeStatCol::MaxConsecutiveWins
                     | TradeStatCol::MaxConsecutiveLosses
                     | TradeStatCol::MaxConsecutiveUnrealizedWins
@@ -82,9 +85,7 @@ impl ToSchema for TradeStatistics {
                     | TradeStatCol::AvgLossDuration
                     | TradeStatCol::MedianLossDuration
                     | TradeStatCol::LowerQuantileLossDuration
-                    | TradeStatCol::UpperQuantileLossDuration => {
-                        DataType::Duration(TimeUnit::Microseconds)
-                    }
+                    | TradeStatCol::UpperQuantileLossDuration => DataType::Duration(TIME_UNIT),
                 };
                 Field::new(col.into(), dtype)
             })
@@ -118,323 +119,312 @@ impl TryFrom<&GroupedJournal<'_>> for TradeStatistics {
     type Error = ChapatyError;
 
     fn try_from(gj: &GroupedJournal) -> ChapatyResult<Self> {
-        let df = gj.lazy().agg(exprs()).collect().map_err(convert_err)?;
+        let df = gj
+            .lazy_group_by_stable()
+            .agg(exprs())
+            .sort_by_group_keys(&gj.key_cols())
+            .collect()
+            .map_err(convert_err)?;
 
         Ok(Self { df })
     }
 }
 
-fn exprs() -> Vec<Expr> {
+fn exprs() -> [Expr; TradeStatCol::COUNT] {
     let return_col = JournalCol::RealizedReturnInTicks;
-    let trade_state_col = JournalCol::TradeState;
-    let trade_kind_col = JournalCol::TradeKind;
 
-    vec![
+    [
         // === Trade counts ===
-        winning_trade_count_expr(return_col, trade_state_col)
+        winning_trade_count_expr(return_col)
             .define_as(TradeStatCol::WinningTradeCount, DataType::UInt32),
-        losing_trade_count_expr(return_col, trade_state_col)
+        losing_trade_count_expr(return_col)
             .define_as(TradeStatCol::LosingTradeCount, DataType::UInt32),
-        executed_trade_count_expr(trade_state_col)
-            .define_as(TradeStatCol::TotalTradeCount, DataType::UInt32),
+        executed_trade_count_expr().define_as(TradeStatCol::TotalTradeCount, DataType::UInt32),
+        clean_winning_trade_count_expr(return_col)
+            .define_as(TradeStatCol::CleanWinningTradeCount, DataType::UInt32),
+        clean_losing_trade_count_expr(return_col)
+            .define_as(TradeStatCol::CleanLosingTradeCount, DataType::UInt32),
         // === Trade streaks ===
-        max_consecutive_wins_expr(return_col, trade_state_col)
+        max_consecutive_wins_expr(return_col)
             .define_as(TradeStatCol::MaxConsecutiveWins, DataType::UInt32),
-        max_consecutive_losses_expr(return_col, trade_state_col)
+        max_consecutive_losses_expr(return_col)
             .define_as(TradeStatCol::MaxConsecutiveLosses, DataType::UInt32),
-        max_consecutive_unrealized_wins_expr(trade_state_col, return_col)
+        max_consecutive_unrealized_wins_expr(return_col)
             .define_as(TradeStatCol::MaxConsecutiveUnrealizedWins, DataType::UInt32),
-        max_consecutive_unrealized_losses_expr(trade_state_col, return_col).define_as(
+        max_consecutive_unrealized_losses_expr(return_col).define_as(
             TradeStatCol::MaxConsecutiveUnrealizedLosses,
             DataType::UInt32,
         ),
         // === Trade durations ===
-        avg_trade_duration_expr(trade_state_col).define_as(
+        avg_trade_duration_expr().define_as(
             TradeStatCol::AvgTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        median_trade_duration_expr(trade_state_col).define_as(
+        median_trade_duration_expr().define_as(
             TradeStatCol::MedianTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        min_trade_duration_expr(trade_state_col).define_as(
+        min_trade_duration_expr().define_as(
             TradeStatCol::MinTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        max_trade_duration_expr(trade_state_col).define_as(
+        max_trade_duration_expr().define_as(
             TradeStatCol::MaxTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        lower_quantile_trade_duration_expr(trade_state_col).define_as(
+        lower_quantile_trade_duration_expr().define_as(
             TradeStatCol::LowerQuantileTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        upper_quantile_trade_duration_expr(trade_state_col).define_as(
+        upper_quantile_trade_duration_expr().define_as(
             TradeStatCol::UpperQuantileTradeDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         // === Duration breakdown by outcome ===
-        avg_win_duration_expr(return_col, trade_state_col).define_as(
-            TradeStatCol::AvgWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
-        ),
-        median_win_duration_expr(return_col, trade_state_col).define_as(
+        avg_win_duration_expr(return_col)
+            .define_as(TradeStatCol::AvgWinDuration, DataType::Duration(TIME_UNIT)),
+        median_win_duration_expr(return_col).define_as(
             TradeStatCol::MedianWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        lower_quantile_win_duration_expr(return_col, trade_state_col).define_as(
+        lower_quantile_win_duration_expr(return_col).define_as(
             TradeStatCol::LowerQuantileWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        upper_quantile_win_duration_expr(return_col, trade_state_col).define_as(
+        upper_quantile_win_duration_expr(return_col).define_as(
             TradeStatCol::UpperQuantileWinDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        avg_loss_duration_expr(return_col, trade_state_col).define_as(
-            TradeStatCol::AvgLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
-        ),
-        median_loss_duration_expr(return_col, trade_state_col).define_as(
+        avg_loss_duration_expr(return_col)
+            .define_as(TradeStatCol::AvgLossDuration, DataType::Duration(TIME_UNIT)),
+        median_loss_duration_expr(return_col).define_as(
             TradeStatCol::MedianLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        lower_quantile_loss_duration_expr(return_col, trade_state_col).define_as(
+        lower_quantile_loss_duration_expr(return_col).define_as(
             TradeStatCol::LowerQuantileLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
-        upper_quantile_loss_duration_expr(return_col, trade_state_col).define_as(
+        upper_quantile_loss_duration_expr(return_col).define_as(
             TradeStatCol::UpperQuantileLossDuration,
-            DataType::Duration(TimeUnit::Microseconds),
+            DataType::Duration(TIME_UNIT),
         ),
         // === Unrealized tracking ===
-        unrealized_win_count_expr(trade_state_col, return_col)
+        unrealized_win_count_expr(return_col)
             .define_as(TradeStatCol::UnrealizedWinCount, DataType::UInt32),
-        unrealized_loss_count_expr(trade_state_col, return_col)
+        unrealized_loss_count_expr(return_col)
             .define_as(TradeStatCol::UnrealizedLossCount, DataType::UInt32),
-        unrealized_trade_count_expr(trade_state_col)
+        unrealized_trade_count_expr()
             .define_as(TradeStatCol::UnrealizedTradeCount, DataType::UInt32),
         // === Entry quality ===
-        pending_count_expr(trade_state_col).define_as(TradeStatCol::PendingCount, DataType::UInt32),
-        longest_pending_streak_expr(trade_state_col)
+        pending_count_expr().define_as(TradeStatCol::PendingCount, DataType::UInt32),
+        longest_pending_streak_expr()
             .define_as(TradeStatCol::LongestPendingStreak, DataType::UInt32),
-        long_trade_count_expr(trade_kind_col, trade_state_col)
-            .define_as(TradeStatCol::LongTradeCount, DataType::UInt32),
-        short_trade_count_expr(trade_kind_col, trade_state_col)
-            .define_as(TradeStatCol::ShortTradeCount, DataType::UInt32),
+        long_trade_count_expr().define_as(TradeStatCol::LongTradeCount, DataType::UInt32),
+        short_trade_count_expr().define_as(TradeStatCol::ShortTradeCount, DataType::UInt32),
     ]
 }
 
 // ================================================================================================
 // === Trade counts ===
 // ================================================================================================
-fn winning_trade_count_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col)
-        .trade_executed()
-        .and(col(return_col).gt(lit(0)))
+fn winning_trade_count_expr(return_col: JournalCol) -> Expr {
+    is_executed().and(is_win(return_col)).count_true()
+}
+
+fn losing_trade_count_expr(return_col: JournalCol) -> Expr {
+    is_executed().and(is_loss(return_col)).count_true()
+}
+
+fn clean_winning_trade_count_expr(return_col: JournalCol) -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Closed)
+        .and(is_win(return_col))
         .count_true()
 }
 
-fn losing_trade_count_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col)
-        .trade_executed()
-        .and(col(return_col).lt_eq(lit(0)))
+fn clean_losing_trade_count_expr(return_col: JournalCol) -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Closed)
+        .and(is_loss(return_col))
         .count_true()
 }
 
-pub(super) fn executed_trade_count_expr(trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col).trade_executed().count_true()
+pub(super) fn executed_trade_count_expr() -> Expr {
+    is_executed().count_true()
 }
 
 // ================================================================================================
 // === Trade streaks ===
 // ================================================================================================
 
-fn max_consecutive_wins_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    let predicate = col(trade_state_col)
-        .trade_executed()
-        .and(col(return_col).gt(lit(0)));
+fn max_consecutive_wins_expr(return_col: JournalCol) -> Expr {
+    let predicate = is_win(return_col).filter(is_executed());
     max_consecutive_streak_expr(predicate)
 }
 
-fn max_consecutive_losses_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    let predicate = col(trade_state_col)
-        .trade_executed()
-        .and(col(return_col).lt_eq(lit(0)));
+fn max_consecutive_losses_expr(return_col: JournalCol) -> Expr {
+    let predicate = is_loss(return_col).filter(is_executed());
     max_consecutive_streak_expr(predicate)
 }
 
-fn max_consecutive_unrealized_wins_expr(
-    trade_state_col: JournalCol,
-    return_col: JournalCol,
-) -> Expr {
-    let predicate = col(trade_state_col)
-        .eq(lit(StateKind::Active.as_str()))
-        .and(col(return_col).gt(lit(0)));
-
+fn max_consecutive_unrealized_wins_expr(return_col: JournalCol) -> Expr {
+    let predicate =
+        is_win(return_col).filter(col(JournalCol::TradeState).trade_in_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
-fn max_consecutive_unrealized_losses_expr(
-    trade_state_col: JournalCol,
-    return_col: JournalCol,
-) -> Expr {
-    let predicate = col(trade_state_col)
-        .eq(lit(StateKind::Active.as_str()))
-        .and(col(return_col).lt_eq(lit(0)));
-
+fn max_consecutive_unrealized_losses_expr(return_col: JournalCol) -> Expr {
+    let predicate =
+        is_loss(return_col).filter(col(JournalCol::TradeState).trade_in_state(StateKind::Active));
     max_consecutive_streak_expr(predicate)
 }
 
 // ================================================================================================
 // === Trade durations ===
 // ================================================================================================
-fn avg_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
-    trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
-        .mean()
+fn avg_trade_duration_expr() -> Expr {
+    trade_duration_expr().filter(is_executed()).mean()
 }
 
-fn median_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
-    trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
-        .median()
+fn median_trade_duration_expr() -> Expr {
+    trade_duration_expr().filter(is_executed()).median()
 }
 
-fn min_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
-    trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
-        .min()
+fn min_trade_duration_expr() -> Expr {
+    trade_duration_expr().filter(is_executed()).min()
 }
 
-fn max_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
-    trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
-        .max()
+fn max_trade_duration_expr() -> Expr {
+    trade_duration_expr().filter(is_executed()).max()
 }
 
-fn lower_quantile_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
+fn lower_quantile_trade_duration_expr() -> Expr {
     trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
+        .filter(is_executed())
         .quantile(lit(0.25), QuantileMethod::Linear)
 }
 
-fn upper_quantile_trade_duration_expr(trade_state_col: JournalCol) -> Expr {
+fn upper_quantile_trade_duration_expr() -> Expr {
     trade_duration_expr()
-        .filter(col(trade_state_col).trade_executed())
+        .filter(is_executed())
         .quantile(lit(0.75), QuantileMethod::Linear)
 }
 
 // ================================================================================================
 // === Duration breakdown by outcome ===
 // ================================================================================================
-fn avg_win_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+fn avg_win_duration_expr(return_col: JournalCol) -> Expr {
     trade_duration_expr()
-        .filter(
-            col(trade_state_col)
-                .trade_executed()
-                .and(col(return_col).gt(lit(0))),
-        )
+        .filter(is_executed().and(is_win(return_col)))
         .mean()
 }
 
-fn median_win_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+fn median_win_duration_expr(return_col: JournalCol) -> Expr {
     trade_duration_expr()
-        .filter(
-            col(trade_state_col)
-                .trade_executed()
-                .and(col(return_col).gt(lit(0))),
-        )
+        .filter(is_executed().and(is_win(return_col)))
         .median()
 }
 
-fn lower_quantile_win_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    quantile_duration_expr(return_col, trade_state_col, 0.25, true)
+fn lower_quantile_win_duration_expr(return_col: JournalCol) -> Expr {
+    quantile_duration_expr(is_win(return_col), 0.25)
 }
 
-fn upper_quantile_win_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    quantile_duration_expr(return_col, trade_state_col, 0.75, true)
+fn upper_quantile_win_duration_expr(return_col: JournalCol) -> Expr {
+    quantile_duration_expr(is_win(return_col), 0.75)
 }
 
-fn avg_loss_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+fn avg_loss_duration_expr(return_col: JournalCol) -> Expr {
     trade_duration_expr()
-        .filter(
-            col(trade_state_col)
-                .trade_executed()
-                .and(col(return_col).lt_eq(lit(0))),
-        )
+        .filter(is_executed().and(is_loss(return_col)))
         .mean()
 }
 
-fn median_loss_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
+fn median_loss_duration_expr(return_col: JournalCol) -> Expr {
     trade_duration_expr()
-        .filter(
-            col(trade_state_col)
-                .trade_executed()
-                .and(col(return_col).lt_eq(lit(0))),
-        )
+        .filter(is_executed().and(is_loss(return_col)))
         .median()
 }
 
-fn lower_quantile_loss_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    quantile_duration_expr(return_col, trade_state_col, 0.25, false)
+fn lower_quantile_loss_duration_expr(return_col: JournalCol) -> Expr {
+    quantile_duration_expr(is_loss(return_col), 0.25)
 }
 
-fn upper_quantile_loss_duration_expr(return_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    quantile_duration_expr(return_col, trade_state_col, 0.75, false)
+fn upper_quantile_loss_duration_expr(return_col: JournalCol) -> Expr {
+    quantile_duration_expr(is_loss(return_col), 0.75)
 }
 
 // ================================================================================================
 // === Unrealized tracking ===
 // ================================================================================================
-fn unrealized_win_count_expr(trade_state_col: JournalCol, return_col: JournalCol) -> Expr {
-    (col(trade_state_col)
-        .eq(lit(StateKind::Active.as_str()))
-        .and(col(return_col).gt(lit(0))))
-    .count_true()
+fn unrealized_win_count_expr(return_col: JournalCol) -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
+        .and(is_win(return_col))
+        .count_true()
 }
 
-fn unrealized_loss_count_expr(trade_state_col: JournalCol, return_col: JournalCol) -> Expr {
-    (col(trade_state_col)
-        .eq(lit(StateKind::Active.as_str()))
-        .and(col(return_col).lt_eq(lit(0))))
-    .count_true()
+fn unrealized_loss_count_expr(return_col: JournalCol) -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
+        .and(is_loss(return_col))
+        .count_true()
 }
 
-fn unrealized_trade_count_expr(trade_state_col: JournalCol) -> Expr {
-    (col(trade_state_col).eq(lit(StateKind::Active.as_str()))).count_true()
+fn unrealized_trade_count_expr() -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Active)
+        .count_true()
 }
 
 // ================================================================================================
 // === Entry quality ===
 // ================================================================================================
-fn pending_count_expr(trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col)
-        .eq(lit(StateKind::Pending.as_str()))
+fn pending_count_expr() -> Expr {
+    col(JournalCol::TradeState)
+        .trade_in_state(StateKind::Pending)
         .count_true()
 }
 
-fn longest_pending_streak_expr(trade_state_col: JournalCol) -> Expr {
-    let predicate = col(trade_state_col).eq(lit(StateKind::Pending.as_str()));
+fn longest_pending_streak_expr() -> Expr {
+    let predicate = col(JournalCol::TradeState).trade_in_state(StateKind::Pending);
     max_consecutive_streak_expr(predicate)
 }
 
-fn long_trade_count_expr(trade_kind_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col)
-        .trade_executed()
-        .and(col(trade_kind_col).eq(lit(TradeKind::Long.as_str())))
+fn long_trade_count_expr() -> Expr {
+    is_executed()
+        .and(col(JournalCol::TradeKind).eq(lit(TradeKind::Long.as_str())))
         .count_true()
 }
 
-fn short_trade_count_expr(trade_kind_col: JournalCol, trade_state_col: JournalCol) -> Expr {
-    col(trade_state_col)
-        .trade_executed()
-        .and(col(trade_kind_col).eq(lit(TradeKind::Short.as_str())))
+fn short_trade_count_expr() -> Expr {
+    is_executed()
+        .and(col(JournalCol::TradeKind).eq(lit(TradeKind::Short.as_str())))
         .count_true()
+}
+
+// ================================================================================================
+// === Predicates ===
+// ================================================================================================
+
+/// Active or closed.
+fn is_executed() -> Expr {
+    col(JournalCol::TradeState).trade_executed()
+}
+
+fn is_win(return_col: JournalCol) -> Expr {
+    col(return_col).gt(lit(0))
+}
+
+/// Break even counts as a loss.
+fn is_loss(return_col: JournalCol) -> Expr {
+    col(return_col).lt_eq(lit(0))
 }
 
 // ================================================================================================
 // Helper Functions
 // ================================================================================================
+
 /// Create an expression that computes the maximum length of consecutive `true`
 /// values in a boolean predicate expression, often used to identify streaks in
 /// a column.
@@ -443,7 +433,7 @@ fn short_trade_count_expr(trade_kind_col: JournalCol, trade_state_col: JournalCo
 /// that count, and the current streak is the count since the last `false`.
 /// It uses only running sums and a forward fill, so it works both on a whole
 /// journal and per group inside `group_by().agg()`, where window functions
-/// are not allowed.
+/// are not allowed. An empty predicate has a streak of 0.
 fn max_consecutive_streak_expr(predicate: Expr) -> Expr {
     let run_total = predicate.clone().cast(DataType::UInt32).cum_sum(false);
     let total_at_last_break = when(predicate.not())
@@ -452,7 +442,7 @@ fn max_consecutive_streak_expr(predicate: Expr) -> Expr {
         .fill_null_with_strategy(FillNullStrategy::Forward(None))
         .fill_null(lit(0));
 
-    (run_total - total_at_last_break).max()
+    (run_total - total_at_last_break).max().fill_null(lit(0))
 }
 
 /// Returns the trade duration as a Polars `Duration(Microseconds)` column.
@@ -460,24 +450,10 @@ fn trade_duration_expr() -> Expr {
     col(JournalCol::ExitTimestamp) - col(JournalCol::EntryTimestamp)
 }
 
-fn quantile_duration_expr(
-    return_col: JournalCol,
-    trade_state_col: JournalCol,
-    quantile: f64,
-    is_win: bool,
-) -> Expr {
-    let filter_expr = if is_win {
-        col(trade_state_col)
-            .trade_executed()
-            .and(col(return_col).gt(lit(0)))
-    } else {
-        col(trade_state_col)
-            .trade_executed()
-            .and(col(return_col).lt_eq(lit(0)))
-    };
-
+/// A quantile of the durations of the executed trades with this `outcome`.
+fn quantile_duration_expr(outcome: Expr, quantile: f64) -> Expr {
     trade_duration_expr()
-        .filter(filter_expr)
+        .filter(is_executed().and(outcome))
         .quantile(lit(quantile), QuantileMethod::Linear)
 }
 
@@ -517,6 +493,11 @@ pub enum TradeStatCol {
     LosingTradeCount,
     /// Total number of trades executed.
     TotalTradeCount,
+    /// Winning trades that are closed, so without unrealized ones.
+    CleanWinningTradeCount,
+    /// Losing trades that are closed, so without unrealized ones. A closed
+    /// trade that broke even counts as losing.
+    CleanLosingTradeCount,
 
     // === Trade streaks ===
     /// Maximum number of consecutive winning trades.
@@ -572,61 +553,24 @@ impl From<TradeStatCol> for PlSmallStr {
 
 impl TradeStatCol {
     #[must_use]
-    pub fn name(&self) -> PlSmallStr {
-        (*self).into()
+    pub fn name(self) -> PlSmallStr {
+        self.into()
     }
 
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         self.into()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
-    use std::{collections::HashSet, path::PathBuf};
+    use std::collections::HashSet;
 
-    use polars::prelude::{LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt};
+    use polars::prelude::SchemaExt;
 
     use super::*;
-    use crate::data::common::RiskMetricsConfig;
-
-    // ========================================================================
-    // Helper: Load Journal Fixture
-    // ========================================================================
-
-    fn load_journal_fixture() -> Journal {
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture_path =
-            PathBuf::from(manifest_dir).join("tests/fixtures/report/input/journal.csv");
-
-        assert!(
-            fixture_path.exists(),
-            "Test fixture missing: {}",
-            fixture_path.display()
-        );
-
-        let schema = Journal::to_schema();
-        let df = LazyCsvReader::new(PlRefPath::new(
-            fixture_path
-                .to_str()
-                .expect("Invalid UTF-8 in fixture path"),
-        ))
-        .with_has_header(true)
-        .with_schema(Some(schema))
-        .with_try_parse_dates(true)
-        .finish()
-        .expect("Failed to create LazyFrame")
-        .collect()
-        .expect("Failed to collect DataFrame");
-
-        Journal::new(&df, RiskMetricsConfig::default()).expect("Failed to create Journal")
-    }
+    use crate::report::test_support::load_journal_fixture;
 
     // ========================================================================
     // Test: Journal to TradeStatistics Conversion
@@ -664,7 +608,7 @@ mod tests {
         let stats = TradeStatistics::try_from(&journal).expect("Conversion failed");
         let df = stats.as_df();
 
-        let expected_columns: Vec<_> = TradeStatCol::iter().collect();
+        let expected_columns = TradeStatCol::iter().collect::<Vec<_>>();
 
         for col in &expected_columns {
             assert!(
@@ -727,6 +671,36 @@ mod tests {
     // ========================================================================
 
     #[test]
+    fn test_clean_trade_counts_leave_open_trades_out() {
+        let journal = load_journal_fixture();
+        let stats = TradeStatistics::try_from(&journal).expect("Conversion failed");
+        let count = |column: TradeStatCol| {
+            stats
+                .as_df()
+                .column(column.as_str())
+                .expect("Missing count column")
+                .u32()
+                .expect("Column is not u32")
+                .get(0)
+                .expect("Missing value")
+        };
+
+        // Closed returns: -1000, -500, 0, 2000, 500. One open trade wins.
+        assert_eq!(count(TradeStatCol::CleanWinningTradeCount), 2);
+        assert_eq!(count(TradeStatCol::CleanLosingTradeCount), 3);
+        assert_eq!(
+            count(TradeStatCol::CleanWinningTradeCount)
+                + count(TradeStatCol::CleanLosingTradeCount)
+                + count(TradeStatCol::UnrealizedTradeCount),
+            count(TradeStatCol::TotalTradeCount)
+        );
+        assert_eq!(
+            count(TradeStatCol::CleanWinningTradeCount) + count(TradeStatCol::UnrealizedWinCount),
+            count(TradeStatCol::WinningTradeCount)
+        );
+    }
+
+    #[test]
     fn test_trade_counts() {
         let journal = load_journal_fixture();
         let stats = TradeStatistics::try_from(&journal).expect("Conversion failed");
@@ -776,7 +750,7 @@ mod tests {
     #[test]
     fn test_max_consecutive_streak_expr_matches_hand_count() {
         // (pattern, longest run of `true`)
-        let cases: [(&[bool], u32); 7] = [
+        let cases: [(&[bool], u32); 8] = [
             (
                 &[true, true, false, true, true, true, false, false, true],
                 3,
@@ -785,6 +759,7 @@ mod tests {
             (&[true, true, true, true], 4),
             (&[true], 1),
             (&[false], 0),
+            (&[], 0),
             (&[true, false, true, false, true], 1),
             (&[false, true, true, false, true, true, true], 3),
         ];
@@ -1210,9 +1185,7 @@ mod tests {
 
     #[test]
     fn test_empty_journal() {
-        let empty_df = DataFrame::empty_with_schema(&Journal::to_schema());
-        let journal = Journal::new(&empty_df, RiskMetricsConfig::default())
-            .expect("Failed to create empty Journal");
+        let journal = Journal::default();
 
         let result = TradeStatistics::try_from(&journal);
         assert!(result.is_ok(), "Should handle empty Journal");

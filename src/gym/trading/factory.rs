@@ -10,7 +10,7 @@ use itertools::izip;
 use polars::prelude::{
     BooleanType, ChunkedArray, DataFrame, DataType, DateType, DatetimeType, Float64Type, Int32Type,
     Int64Type, JoinArgs, JoinType, LazyFrame, Logical, PlSmallStr, SchemaRef, Selector,
-    SortMultipleOptions, StringType, TimeUnit, UnionArgs, UniqueKeepStrategy, col, lit,
+    SortMultipleOptions, StringType, UnionArgs, UniqueKeepStrategy, col, lit,
 };
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use tracing::{debug, info, warn};
@@ -20,7 +20,7 @@ use crate::{
         common::ProfileAggregation,
         domain::{
             Count, CountryCode, EconomicEventImpact, EconomicValue, ExecutionDepth, LiquiditySide,
-            Price, PriceDelta, Quantity, SessionDate, TradeId,
+            Price, PriceDelta, Quantity, SessionDate, TIME_UNIT, TradeId, utc_datetime_dtype,
         },
         episode::{EpisodeBuilder, EpisodeLength},
         event::{
@@ -1941,17 +1941,15 @@ impl DataFrameExt for DataFrame {
             .column(col.as_str())
             .map_err(|_| DataError::DataFrame(format!("Failed to get column {col:?}")))?;
 
-        if matches!(s.dtype(), DataType::Datetime(TimeUnit::Microseconds, _)) {
+        if matches!(s.dtype(), DataType::Datetime(TIME_UNIT, _)) {
             return s.datetime().cloned().map_err(|_| {
                 DataError::DataFrame(format!("Column {col:?} is not Datetime")).into()
             });
         }
 
-        let casted = s
-            .cast(&DataType::Datetime(TimeUnit::Microseconds, None))
-            .map_err(|e| {
-                DataError::DataFrame(format!("Failed to cast {col:?} to Microseconds: {e}"))
-            })?;
+        let casted = s.cast(&utc_datetime_dtype()).map_err(|e| {
+            DataError::DataFrame(format!("Failed to cast {col:?} to Microseconds: {e}"))
+        })?;
 
         casted.datetime().cloned().map_err(|_| {
             DataError::DataFrame(format!("Cast produced invalid Datetime for {col:?}")).into()
@@ -2051,18 +2049,16 @@ enum StateFn<'a, Ctx> {
 #[cfg(test)]
 mod test {
     #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
         clippy::print_stdout,
         clippy::similar_names,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
+        reason = "tests print diagnostics and use closely related names for fixtures"
     )]
     use std::path::PathBuf;
 
     use chrono::{NaiveDate, TimeZone, Timelike};
     use polars::{
         df,
-        prelude::{DataType, IntoLazy, LazyCsvReader, LazyFileListReader, PlRefPath, TimeUnit},
+        prelude::{IntoLazy, LazyCsvReader, LazyFileListReader, PlRefPath},
     };
 
     use super::*;
@@ -2098,16 +2094,10 @@ mod test {
             .expect("Failed to parse fixture CSV")
             .select([
                 col("open_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::OpenTimestamp.as_str()),
                 col("close_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::PointInTime.as_str()),
                 // Rename the metrics (Implicitly drops 'exchange', 'symbol',
                 // etc.)
@@ -2135,10 +2125,7 @@ mod test {
             .expect("Failed to parse calendar CSV")
             .select([
                 col("event_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::PointInTime.as_str()),
                 col("category").alias(CanonicalCol::Category.as_str()),
             ])
@@ -2149,14 +2136,7 @@ mod test {
         let mut lf = df.lazy();
         for &c in cols {
             let dtype = c.dtype();
-            lf = lf.with_column(
-                col(c)
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
-                    .cast(dtype),
-            );
+            lf = lf.with_column(col(c).cast(utc_datetime_dtype()).cast(dtype));
         }
         lf.collect().unwrap()
     }
@@ -2252,14 +2232,8 @@ mod test {
             .finish()
             .unwrap()
             .with_columns([
-                col(CanonicalCol::OpenTimestamp).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
-                col("timestamp").cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
+                col(CanonicalCol::OpenTimestamp).cast(utc_datetime_dtype()),
+                col("timestamp").cast(utc_datetime_dtype()),
             ])
             .collect()
             .unwrap();

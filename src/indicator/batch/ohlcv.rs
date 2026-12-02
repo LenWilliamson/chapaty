@@ -379,20 +379,16 @@ fn pre_compute_overnight_range(cfg: SessionCfg, lf: LazyFrame) -> LazyFrame {
 #[cfg(test)]
 mod tests {
     #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
         clippy::print_stdout,
         clippy::similar_names,
-        reason = "tests assert against known-valid fixtures. We use `unwrap()` and `expect()` to surface failures as panics to fail the test."
+        reason = "tests print diagnostics and use closely related names for fixtures"
     )]
     use std::path::PathBuf;
 
-    use polars::prelude::{
-        DataType, LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt, TimeUnit,
-    };
+    use polars::prelude::{LazyCsvReader, LazyFileListReader, PlRefPath, SchemaExt};
 
     use super::*;
-    use crate::indicator::config::RsiWindow;
+    use crate::{data::domain::utc_datetime_dtype, indicator::config::RsiWindow};
 
     // ============================================================================
     // Test Fixtures & Helpers
@@ -414,16 +410,10 @@ mod tests {
             .expect("Failed to parse fixture CSV")
             .select([
                 col("open_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::OpenTimestamp.as_str()),
                 col("close_timestamp")
-                    .cast(DataType::Datetime(
-                        TimeUnit::Microseconds,
-                        Some(polars::prelude::TimeZone::UTC),
-                    ))
+                    .cast(utc_datetime_dtype())
                     .alias(CanonicalCol::PointInTime.as_str()),
                 // Rename the metrics (Implicitly drops 'exchange', 'symbol',
                 // etc.)

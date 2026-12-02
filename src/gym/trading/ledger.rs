@@ -4,12 +4,15 @@ use chrono::{DateTime, Utc};
 use polars::{
     df,
     error::PolarsError,
-    prelude::{DataFrame, DataType, IntoLazy, SortMultipleOptions, TimeUnit, col},
+    prelude::{DataFrame, IntoLazy, col},
 };
 
 use crate::{
     data::{
-        domain::{DataBroker, Exchange, MarketKind, Price, Quantity, Symbol, Tick, TradeId},
+        domain::{
+            DataBroker, Exchange, MarketKind, Price, Quantity, Symbol, Tick, TradeId,
+            utc_datetime_dtype,
+        },
         episode::{Episode, EpisodeId},
         event::MarketId,
     },
@@ -145,15 +148,7 @@ impl Ledger {
                 match result {
                     Ok(exit_event) => {
                         // Log Lifecycle Events
-                        // For recovery validation, it helps to log the
-                        // financial result here.
                         if let Some(reason) = exit_event {
-                            // Access the trade state safely to log PnL
-                            // (Optional but helpful)
-                            // Note: In a real replay, you rely on deterministic
-                            // market data
-                            // to produce the same exit, but this log verifies
-                            // it.
                             tracing::info!(
                                 market = ?m_id,
                                 reason = ?reason,
@@ -233,19 +228,8 @@ impl Ledger {
         .map_err(polars_to_chapaty_error)?;
 
         df.lazy()
-            .with_column(
-                col(EquityCurveCol::Timestamp.to_string()).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
-            )
-            .sort(
-                [EquityCurveCol::Timestamp.to_string()],
-                SortMultipleOptions::default().with_maintain_order(false),
-            )
+            .with_column(col(EquityCurveCol::Timestamp.to_string()).cast(utc_datetime_dtype()))
             .collect()
-            .map_err(polars_to_chapaty_error)?
-            .with_row_index(EquityCurveCol::RowId.to_string().into(), None)
             .map_err(polars_to_chapaty_error)
     }
 }
@@ -363,6 +347,7 @@ struct JournalEntry {
     risk_reward_ratio: Option<RiskRewardRatio>,
     entry_timestamp: Option<DateTime<Utc>>,
     exit_timestamp: Option<DateTime<Utc>>,
+    valuation_timestamp: Option<DateTime<Utc>>,
     exit_price: Option<Price>,
     exit_reason: Option<TerminationReason>,
     realized_return_in_ticks: Tick,
@@ -397,6 +382,7 @@ pub(super) struct JournalSoA {
     risk_reward_ratio: Vec<Option<RiskRewardRatio>>,
     entry_timestamp: Vec<Option<DateTime<Utc>>>,
     exit_timestamp: Vec<Option<DateTime<Utc>>>,
+    valuation_timestamp: Vec<Option<DateTime<Utc>>>,
     exit_price: Vec<Option<Price>>,
     exit_reason: Vec<Option<TerminationReason>>,
     realized_return_in_ticks: Vec<Tick>,
@@ -429,6 +415,7 @@ impl Extend<Self> for JournalSoA {
                 risk_reward_ratio,
                 entry_timestamp,
                 exit_timestamp,
+                valuation_timestamp,
                 exit_price,
                 exit_reason,
                 realized_return_in_ticks,
@@ -457,6 +444,7 @@ impl Extend<Self> for JournalSoA {
             self.risk_reward_ratio.extend(risk_reward_ratio);
             self.entry_timestamp.extend(entry_timestamp);
             self.exit_timestamp.extend(exit_timestamp);
+            self.valuation_timestamp.extend(valuation_timestamp);
             self.exit_price.extend(exit_price);
             self.exit_reason.extend(exit_reason);
             self.realized_return_in_ticks
@@ -616,6 +604,13 @@ impl JournalSoA {
             .collect()
     }
 
+    fn valuation_timestamps_micros(&mut self) -> Vec<Option<i64>> {
+        mem::take(&mut self.valuation_timestamp)
+            .into_iter()
+            .map(|opt| opt.map(|dt| dt.timestamp_micros()))
+            .collect()
+    }
+
     fn exit_prices(&mut self) -> Vec<Option<f64>> {
         mem::take(&mut self.exit_price)
             .into_iter()
@@ -682,6 +677,7 @@ trait TryCollectJournalSoA: Iterator<Item = ChapatyResult<JournalEntry>> + Sized
                 risk_reward_ratio,
                 entry_timestamp,
                 exit_timestamp,
+                valuation_timestamp,
                 exit_price,
                 exit_reason,
                 realized_return_in_ticks,
@@ -709,6 +705,7 @@ trait TryCollectJournalSoA: Iterator<Item = ChapatyResult<JournalEntry>> + Sized
             soa.risk_reward_ratio.push(risk_reward_ratio);
             soa.entry_timestamp.push(entry_timestamp);
             soa.exit_timestamp.push(exit_timestamp);
+            soa.valuation_timestamp.push(valuation_timestamp);
             soa.exit_price.push(exit_price);
             soa.exit_reason.push(exit_reason);
             soa.realized_return_in_ticks.push(realized_return_in_ticks);
@@ -771,6 +768,7 @@ impl<'a> TryFrom<LedgerEntry<'a>> for JournalEntry {
             // Note: No '?' needed, types match (Option -> Option)
             entry_timestamp: state.entry_ts(),
             exit_timestamp: state.exit_ts(),
+            valuation_timestamp: state.valuation_ts(),
             exit_price: state.exit_price(),
             exit_reason: state.exit_reason(),
 
@@ -818,6 +816,7 @@ impl TryFrom<JournalSoA> for DataFrame {
             // === Timestamps ===
             JournalCol::EntryTimestamp.to_string()          => soa.entry_timestamps_micros(),
             JournalCol::ExitTimestamp.to_string()           => soa.exit_timestamps_micros(),
+            JournalCol::ValuationTimestamp.to_string()      => soa.valuation_timestamps_micros(),
 
             // === Realized outcomes ===
             JournalCol::ExitPrice.to_string()               => soa.exit_prices(),
@@ -829,22 +828,11 @@ impl TryFrom<JournalSoA> for DataFrame {
 
         df.lazy()
             .with_columns([
-                col(JournalCol::EntryTimestamp).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
-                col(JournalCol::ExitTimestamp).cast(DataType::Datetime(
-                    TimeUnit::Microseconds,
-                    Some(polars::prelude::TimeZone::UTC),
-                )),
+                col(JournalCol::EntryTimestamp).cast(utc_datetime_dtype()),
+                col(JournalCol::ExitTimestamp).cast(utc_datetime_dtype()),
+                col(JournalCol::ValuationTimestamp).cast(utc_datetime_dtype()),
             ])
-            .sort(
-                [JournalCol::EntryTimestamp.as_str()],
-                SortMultipleOptions::default().with_maintain_order(false),
-            )
             .collect()
-            .map_err(polars_to_chapaty_error)?
-            .with_row_index(JournalCol::RowId.into(), None)
             .map_err(polars_to_chapaty_error)
     }
 }
@@ -865,11 +853,6 @@ fn ep_not_found_err(episode: &Episode) -> ChapatyError {
 
 #[cfg(test)]
 mod test {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        reason = "tests assert against known-valid fixtures; unwrap and expect surface failures as panics that fail the test"
-    )]
     use std::collections::HashSet;
 
     use polars::prelude::SchemaExt;
@@ -990,6 +973,11 @@ mod test {
             } else {
                 None
             },
+            valuation_timestamp: match trade_state {
+                StateKind::Closed => Some(ts("2026-01-19T11:00:00Z")),
+                StateKind::Active => Some(ts("2026-01-19T12:00:00Z")),
+                StateKind::Pending | StateKind::Canceled => None,
+            },
             exit_price: if trade_state == StateKind::Closed {
                 Some(Price(51000.0))
             } else {
@@ -1031,6 +1019,7 @@ mod test {
         soa.risk_reward_ratio.push(entry.risk_reward_ratio);
         soa.entry_timestamp.push(entry.entry_timestamp);
         soa.exit_timestamp.push(entry.exit_timestamp);
+        soa.valuation_timestamp.push(entry.valuation_timestamp);
         soa.exit_price.push(entry.exit_price);
         soa.exit_reason.push(entry.exit_reason);
         soa.realized_return_in_ticks
@@ -1057,8 +1046,16 @@ mod test {
             .expect("Failed to convert JournalSoA to DataFrame");
 
         // Verify all columns present
-        let expected_cols: HashSet<_> = JournalCol::iter().map(|c| c.as_str()).collect();
-        let actual_cols: HashSet<_> = df.get_column_names().iter().map(|s| s.as_str()).collect();
+        // The journal report numbers the rows, not the ledger.
+        let expected_cols = JournalCol::iter()
+            .filter(|c| *c != JournalCol::RowId)
+            .map(|c| c.as_str())
+            .collect::<HashSet<_>>();
+        let actual_cols = df
+            .get_column_names()
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<HashSet<_>>();
         assert_eq!(expected_cols, actual_cols, "Schema mismatch");
 
         // Verify row count
@@ -1144,6 +1141,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: Some(ts("2026-01-20T14:30:00Z")),
             exit_timestamp: None,
+            valuation_timestamp: Some(ts("2026-01-19T12:00:00Z")),
             exit_price: None,
             exit_reason: None,
             realized_return_in_ticks: Tick(0),
@@ -1220,6 +1218,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: None, // Pending has no entry timestamp
             exit_timestamp: None,
+            valuation_timestamp: None,
             exit_price: None,
             exit_reason: None,
             realized_return_in_ticks: Tick(0),
@@ -1283,6 +1282,7 @@ mod test {
             risk_reward_ratio: None,
             entry_timestamp: None,
             exit_timestamp: Some(ts("2026-01-19T12:00:00Z")),
+            valuation_timestamp: None,
             exit_price: None,
             exit_reason: Some(TerminationReason::Canceled),
             realized_return_in_ticks: Tick(0),
@@ -1327,8 +1327,7 @@ mod test {
         active_entry.exit_reason = None;
         populate_soa_single(&mut soa, active_entry);
 
-        // Row 3: Pending trade (episode 1, no entry timestamp - tests null
-        // sorting)
+        // Row 3: Pending trade (episode 1, no entry timestamp)
         let mut pending_entry = sample_journal_entry(1, 3, StateKind::Pending, 0.0);
         pending_entry.entry_timestamp = None;
         pending_entry.exit_timestamp = None;
@@ -1361,8 +1360,16 @@ mod test {
         assert_eq!(df.height(), 0);
 
         // All columns should still be present
-        let expected_cols: HashSet<_> = JournalCol::iter().map(|c| c.as_str()).collect();
-        let actual_cols: HashSet<_> = df.get_column_names().iter().map(|s| s.as_str()).collect();
+        // The journal report numbers the rows, not the ledger.
+        let expected_cols = JournalCol::iter()
+            .filter(|c| *c != JournalCol::RowId)
+            .map(|c| c.as_str())
+            .collect::<HashSet<_>>();
+        let actual_cols = df
+            .get_column_names()
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<HashSet<_>>();
         assert_eq!(expected_cols, actual_cols);
     }
 
@@ -1381,6 +1388,9 @@ mod test {
 
         for field in expected_schema.iter_fields() {
             let col_name = field.name();
+            if col_name.as_str() == JournalCol::RowId.as_str() {
+                continue;
+            }
             let expected_dtype = field.dtype();
             let actual_dtype = actual_schema
                 .get(col_name)
@@ -1391,37 +1401,6 @@ mod test {
                 "Type mismatch for '{col_name}': expected {expected_dtype:?}, got {actual_dtype:?}"
             );
         }
-    }
-
-    #[test]
-    fn test_journal_soa_row_id_generated() {
-        let mut soa = JournalSoA::default();
-        populate_soa_single(
-            &mut soa,
-            sample_journal_entry(0, 1, StateKind::Closed, 100.0),
-        );
-
-        let mut entry2 = sample_journal_entry(0, 2, StateKind::Closed, 200.0);
-        entry2.entry_timestamp = Some(ts("2026-01-19T11:00:00Z"));
-        populate_soa_single(&mut soa, entry2);
-
-        let df: DataFrame = soa.try_into().expect("Conversion failed");
-
-        let row_id_col = df
-            .column(JournalCol::RowId.as_str())
-            .expect("RowId column missing");
-        let row_ids = row_id_col
-            .u32()
-            .unwrap()
-            .iter()
-            .flatten()
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            row_ids,
-            vec![0, 1],
-            "Row IDs should be 0-indexed sequential"
-        );
     }
 
     // ============================================================================
@@ -1658,8 +1637,16 @@ mod test {
         assert_eq!(df.height(), 0);
 
         // Should still have all columns
-        let expected_cols: HashSet<_> = JournalCol::iter().map(|c| c.as_str()).collect();
-        let actual_cols: HashSet<_> = df.get_column_names().iter().map(|s| s.as_str()).collect();
+        // The journal report numbers the rows, not the ledger.
+        let expected_cols = JournalCol::iter()
+            .filter(|c| *c != JournalCol::RowId)
+            .map(|c| c.as_str())
+            .collect::<HashSet<_>>();
+        let actual_cols = df
+            .get_column_names()
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<HashSet<_>>();
         assert_eq!(expected_cols, actual_cols);
     }
 
@@ -1893,14 +1880,16 @@ mod test {
             .unwrap()
             .u64()
             .unwrap();
-        let mut uids: Vec<u64> = (0..uids.len()).filter_map(|i| uids.get(i)).collect();
+        let mut uids = (0..uids.len())
+            .filter_map(|i| uids.get(i))
+            .collect::<Vec<_>>();
         uids.sort_unstable();
         assert_eq!(uids, vec![3, 3, 9], "Every row keeps the uid of its agent");
     }
 
     #[test]
     fn test_try_collect_soa_propagates_error() {
-        let entries: Vec<ChapatyResult<JournalEntry>> = vec![
+        let entries = vec![
             Ok(sample_journal_entry(0, 1, StateKind::Closed, 500.0)),
             Err(ChapatyError::Data(DataError::DataFrame(
                 "Test error".to_string(),
@@ -2188,7 +2177,11 @@ mod test {
 
         // Verify schema compliance
         let expected_schema = Journal::to_schema();
-        for field in expected_schema.iter_fields() {
+        // The journal report numbers the rows, not the ledger.
+        for field in expected_schema
+            .iter_fields()
+            .filter(|f| f.name().as_str() != JournalCol::RowId.as_str())
+        {
             assert!(
                 df.column(field.name()).is_ok(),
                 "Missing column: {}",
@@ -2210,7 +2203,9 @@ mod test {
             .expect("Failed to convert empty equity curve to DataFrame");
 
         // Verify Schema Integrity even when memory buffers are completely empty
+        // The equity curve report numbers the rows, not the ledger.
         let expected_cols = EquityCurveCol::iter()
+            .filter(|c| *c != EquityCurveCol::RowId)
             .map(|c| c.as_str())
             .collect::<HashSet<_>>();
         let actual_cols = df
@@ -2322,7 +2317,6 @@ mod test {
         // 1 entirely.
         // =========================================================================
         let expected_df = df![
-            EquityCurveCol::RowId.as_str() => [0_u32, 1, 2, 3],
             EquityCurveCol::EpisodeId.as_str() => [0_u32, 0, 2, 2],
             EquityCurveCol::Timestamp.as_str() => [
                 ts("2026-01-01T10:00:00Z").timestamp_micros(),
@@ -2336,68 +2330,13 @@ mod test {
         .unwrap()
         .lazy()
         // Cast the raw micros back to the strict Datetime timezone required by the schema
-        .with_column(
-            col(EquityCurveCol::Timestamp.as_str()).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-        )
+        .with_column(col(EquityCurveCol::Timestamp.as_str()).cast(utc_datetime_dtype()))
         .collect()
         .unwrap();
 
         assert!(
             df.equals(&expected_df),
             "Global PnL stitching failed to correctly bridge empty partitions.\n\nActual:\n{df:?}\n\nExpected:\n{expected_df:?}"
-        );
-    }
-
-    #[test]
-    fn test_equity_curve_datatype_and_sorting_verification() {
-        let mut ledger = Ledger::with_capacity(LedgerCapacityHint {
-            expected_episodes: 1,
-            prototype_states: States::default(),
-            equity_curve_length: 5,
-        });
-
-        // Insert timestamps deliberately OUT OF ORDER to test the Polars sort
-        // fallback
-        ledger.equity_curves[0]
-            .timestamps
-            .push(ts("2026-01-01T12:00:00Z"));
-        ledger.equity_curves[0].cumulative_pnl.push(10.0);
-
-        ledger.equity_curves[0]
-            .timestamps
-            .push(ts("2026-01-01T10:00:00Z")); // Earlier time
-        ledger.equity_curves[0].cumulative_pnl.push(5.0);
-
-        let df = ledger.equity_curve_df().expect("Failed to generate DF");
-
-        let expected_df = df![
-            EquityCurveCol::RowId.as_str()         => [0_u32, 1], // RowIds must be assigned AFTER sorting
-            EquityCurveCol::EpisodeId.as_str()     => [0_u32, 0],
-            EquityCurveCol::Timestamp.as_str()     => [
-                ts("2026-01-01T10:00:00Z").timestamp_micros(), // Earlier time should be index 0
-                ts("2026-01-01T12:00:00Z").timestamp_micros(),
-            ],
-            EquityCurveCol::PortfolioValue.as_str() => [5.0, 10.0],
-        ]
-        .unwrap()
-        .lazy()
-        // Cast to match the strict schema requirements (Microseconds + UTC timezone)
-        .with_column(
-            col(EquityCurveCol::Timestamp.as_str()).cast(DataType::Datetime(
-                TimeUnit::Microseconds,
-                Some(polars::prelude::TimeZone::UTC),
-            )),
-        )
-        .collect()
-        .unwrap();
-
-        // 3. Assert full DataFrame equality (Values, Types, and Order)
-        assert!(
-            df.equals(&expected_df),
-            "DataFrame failed sorting, schema validation, or RowId assignment.\n\nActual:\n{df:?}\n\nExpected:\n{expected_df:?}"
         );
     }
 }
