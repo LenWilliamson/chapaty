@@ -166,6 +166,36 @@ pub enum EnvPreset {
     /// ```
     BinanceBtcUsdt1d,
 
+    /// **BTC/USDT + ETH/USDT Daily Spot (Binance)**
+    ///
+    /// A multi-market daily timeframe environment combining Bitcoin and
+    /// Ethereum spot markets, ideal for trend-following or swing trading
+    /// strategies across both assets.
+    ///
+    /// # Episode Length
+    ///
+    /// [`EpisodeLength::Infinite`] (Default)
+    ///
+    /// # Available IDs
+    ///
+    /// ```rust
+    /// # use chapaty::prelude::*;
+    /// let btc_ohlcv_id = OhlcvId {
+    ///     broker: DataBroker::Binance,
+    ///     exchange: Exchange::Binance,
+    ///     symbol: Symbol::Spot(SpotPair::BtcUsdt),
+    ///     period: Period::Day(1),
+    /// };
+    ///
+    /// let eth_ohlcv_id = OhlcvId {
+    ///     broker: DataBroker::Binance,
+    ///     exchange: Exchange::Binance,
+    ///     symbol: Symbol::Spot(SpotPair::EthUsdt),
+    ///     period: Period::Day(1),
+    /// };
+    /// ```
+    BinanceBtcUsdt1dEthUsdt1d,
+
     /// **BTC/USDT Daily Spot (Binance)**
     ///
     /// A classic daily timeframe environment ideal for trend-following or swing
@@ -648,6 +678,34 @@ impl From<EnvPreset> for EnvConfig {
                 };
                 Self::default()
                     .add_ohlcv_spot(source, market_config)
+                    .with_episode_length(EpisodeLength::Infinite)
+                    .with_filter_config(filter)
+            }
+            EnvPreset::BinanceBtcUsdt1dEthUsdt1d => {
+                let btc_config = OhlcvSpotQuery {
+                    broker: DataBroker::Binance,
+                    symbol: Symbol::Spot(SpotPair::BtcUsdt),
+                    period: Period::Day(1),
+                    batch_size: 1000,
+                    exchange: Some(Exchange::Binance),
+                    indicators: Vec::new(),
+                };
+                let eth_config = OhlcvSpotQuery {
+                    broker: DataBroker::Binance,
+                    symbol: Symbol::Spot(SpotPair::EthUsdt),
+                    period: Period::Day(1),
+                    batch_size: 1000,
+                    exchange: Some(Exchange::Binance),
+                    indicators: Vec::new(),
+                };
+                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let filter = FilterConfig {
+                    allowed_years: Some(allowed_years),
+                    ..FilterConfig::default()
+                };
+                Self::default()
+                    .add_ohlcv_spot(source.clone(), btc_config)
+                    .add_ohlcv_spot(source, eth_config)
                     .with_episode_length(EpisodeLength::Infinite)
                     .with_filter_config(filter)
             }
