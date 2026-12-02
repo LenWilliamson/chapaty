@@ -286,6 +286,19 @@ impl Actions {
         Self::no_op()
     }
 
+    /// Returns an empty batch with room for commands in `markets` markets.
+    ///
+    /// Use it for an agent that sends commands in several markets in one step,
+    /// so that adding them does not reallocate. Up to two markets are stored
+    /// inline, so asking for no more than that does not allocate at all.
+    ///
+    /// The capacity counts markets, not commands. The commands of one market
+    /// share a list that grows as you add to it.
+    #[must_use]
+    pub fn with_capacity(markets: usize) -> Self {
+        Self(SortedVecMap::with_capacity_inline(markets))
+    }
+
     pub fn add(&mut self, spec: MarketId, action: Action) {
         self.0.entry(spec).or_default().push(action);
     }
@@ -355,5 +368,46 @@ impl Extend<Self> for Actions {
         for batch in iter {
             self.extend(batch.into_sorted_iter());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::domain::{DataBroker, Exchange, SpotPair, Symbol};
+
+    fn market(symbol: SpotPair) -> MarketId {
+        MarketId {
+            exchange: Exchange::Binance,
+            symbol: Symbol::Spot(symbol),
+            broker: DataBroker::Binance,
+        }
+    }
+
+    #[test]
+    fn test_with_capacity_holds_all_markets_without_growing() {
+        let markets = [
+            market(SpotPair::BtcUsdt),
+            market(SpotPair::EthUsdt),
+            market(SpotPair::SolUsdt),
+            market(SpotPair::XrpUsdt),
+        ];
+
+        let mut actions = Actions::with_capacity(markets.len());
+        let capacity = actions.0.capacity();
+
+        assert!(actions.0.is_empty());
+        assert!(capacity >= markets.len());
+        for market_id in markets {
+            actions.add(
+                market_id,
+                Action::Cancel(CancelCmd {
+                    agent_id: AgentIdentifier::Random,
+                    trade_id: TradeId(1),
+                }),
+            );
+        }
+        assert_eq!(actions.0.len(), markets.len());
+        assert_eq!(actions.0.capacity(), capacity);
     }
 }
