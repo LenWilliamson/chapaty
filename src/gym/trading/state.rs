@@ -727,7 +727,10 @@ impl States {
             .filter(move |(_, s)| s.agent_id() == id)
     }
 
-    /// Returns `true` when the agent holds at least one open position.
+    /// Returns `true` when the agent holds at least one open position
+    /// **in any market**.
+    ///
+    /// For a single market, use [`Self::any_active_trade_for_agent_in_market`].
     ///
     /// An order that is still waiting to fill does not count. Use
     /// [`Self::any_pending_trade_for_agent`] for that case.
@@ -736,14 +739,63 @@ impl States {
         self.live_trades_for_agent(id).any(|(_, s)| s.is_active())
     }
 
-    /// Finds the first open position of the agent, together with its market.
+    /// Returns `true` when the agent holds at least one open position in the
+    /// given market.
+    ///
+    /// Unlike [`Self::any_active_trade_for_agent`], which looks at **all
+    /// markets**, this only considers `market`. An order that is still waiting
+    /// to fill does not count. Use
+    /// [`Self::any_pending_trade_for_agent_in_market`] for that case.
+    #[must_use]
+    pub fn any_active_trade_for_agent_in_market(
+        &self,
+        id: &AgentIdentifier,
+        market: &MarketId,
+    ) -> bool {
+        self.get_live_trades(market)
+            .iter()
+            .any(|s| s.agent_id() == id && s.is_active())
+    }
+
+    /// Finds the first open position of the agent **across all markets**,
+    /// together with its market.
+    ///
+    /// For agents that trade several markets, use
+    /// [`Self::find_active_trade_for_agent_in_market`] instead, otherwise a
+    /// position in one market can be mistaken for a position in another.
     #[must_use]
     pub fn find_active_trade_for_agent(&self, id: &AgentIdentifier) -> Option<(MarketId, &State)> {
         self.live_trades_for_agent(id).find(|(_, s)| s.is_active())
     }
 
+    /// Finds an open position of the agent in the given market.
+    ///
+    /// Unlike [`Self::find_active_trade_for_agent`], which searches **all
+    /// markets**, this only looks at `market`. Use it for agents that trade
+    /// several markets and manage their positions per market, so that a
+    /// position in one market is never mistaken for a position in another.
+    ///
+    /// An order that is still waiting to fill does not count. Use
+    /// [`Self::find_pending_trade_for_agent_in_market`] for that case.
+    ///
+    /// If the agent holds several open positions in this market, which one is
+    /// returned is unspecified.
+    #[must_use]
+    pub fn find_active_trade_for_agent_in_market(
+        &self,
+        id: &AgentIdentifier,
+        market: &MarketId,
+    ) -> Option<&State> {
+        self.get_live_trades(market)
+            .iter()
+            .find(|s| s.agent_id() == id && s.is_active())
+    }
+
     /// Returns `true` when the agent has at least one order that is still
-    /// waiting to fill.
+    /// waiting to fill **in any market**.
+    ///
+    /// For a single market, use
+    /// [`Self::any_pending_trade_for_agent_in_market`].
     ///
     /// A pending order has not entered the market yet, so
     /// [`Self::any_active_trade_for_agent`] ignores it.
@@ -752,11 +804,55 @@ impl States {
         self.live_trades_for_agent(id).any(|(_, s)| s.is_pending())
     }
 
-    /// Finds the first order of the agent that is still waiting to fill,
-    /// together with its market.
+    /// Returns `true` when the agent has at least one order in the given market
+    /// that is still waiting to fill.
+    ///
+    /// Unlike [`Self::any_pending_trade_for_agent`], which looks at **all
+    /// markets**, this only considers `market`. A pending order has not
+    /// entered the market yet, so
+    /// [`Self::any_active_trade_for_agent_in_market`] ignores it.
+    #[must_use]
+    pub fn any_pending_trade_for_agent_in_market(
+        &self,
+        id: &AgentIdentifier,
+        market: &MarketId,
+    ) -> bool {
+        self.get_live_trades(market)
+            .iter()
+            .any(|s| s.agent_id() == id && s.is_pending())
+    }
+
+    /// Finds the first order of the agent that is still waiting to fill
+    /// **across all markets**, together with its market.
+    ///
+    /// For agents that trade several markets, use
+    /// [`Self::find_pending_trade_for_agent_in_market`] instead.
     #[must_use]
     pub fn find_pending_trade_for_agent(&self, id: &AgentIdentifier) -> Option<(MarketId, &State)> {
         self.live_trades_for_agent(id).find(|(_, s)| s.is_pending())
+    }
+
+    /// Finds an order of the agent in the given market that is still waiting to
+    /// fill.
+    ///
+    /// Unlike [`Self::find_pending_trade_for_agent`], which searches **all
+    /// markets**, this only looks at `market`. Use it for agents that trade
+    /// several markets and manage their orders per market.
+    ///
+    /// A pending order has not entered the market yet, so
+    /// [`Self::find_active_trade_for_agent_in_market`] ignores it.
+    ///
+    /// If the agent has several pending orders in this market, which one is
+    /// returned is unspecified.
+    #[must_use]
+    pub fn find_pending_trade_for_agent_in_market(
+        &self,
+        id: &AgentIdentifier,
+        market: &MarketId,
+    ) -> Option<&State> {
+        self.get_live_trades(market)
+            .iter()
+            .find(|s| s.agent_id() == id && s.is_pending())
     }
 }
 
@@ -1302,7 +1398,10 @@ struct Transition<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::panic::{self, AssertUnwindSafe};
+    use std::{
+        panic::{self, AssertUnwindSafe},
+        sync::Arc,
+    };
 
     use chrono::Duration;
 
@@ -1375,9 +1474,13 @@ mod tests {
     }
 
     fn mock_pending_trade(uid: i64) -> State {
+        mock_pending_trade_for(&AgentIdentifier::Random, uid)
+    }
+
+    fn mock_pending_trade_for(agent: &AgentIdentifier, uid: i64) -> State {
         State::Pending(Trade {
             uid: TradeId(uid),
-            agent_id: AgentIdentifier::Random,
+            agent_id: agent.clone(),
             kind: TradeKind::Long,
             quantity: Quantity(1.0),
             stop_loss: None,
@@ -1408,12 +1511,16 @@ mod tests {
     /// Creates an Active trade.
     /// Backdates timestamp to ensure the update logic processes the new candle.
     fn mock_active_trade(uid: i64, qty: f64) -> State {
+        mock_active_trade_for(&AgentIdentifier::Random, uid, qty)
+    }
+
+    fn mock_active_trade_for(agent: &AgentIdentifier, uid: i64, qty: f64) -> State {
         // Backdate by 1 minute so the update logic perceives a time delta
         let ts = t0() - Duration::minutes(1);
 
         State::Active(Trade {
             uid: TradeId(uid),
-            agent_id: AgentIdentifier::Random,
+            agent_id: agent.clone(),
             kind: TradeKind::Long,
             quantity: Quantity(qty),
             stop_loss: None,
@@ -2461,6 +2568,168 @@ mod tests {
             updates_count, 3,
             "Should visit all 3 trades despite removals"
         );
+        check_invariants(&states);
+    }
+
+    // ========================================================================
+    // Part 6: Agent Queries per Market
+    // ========================================================================
+
+    fn eth_market() -> MarketId {
+        MarketId {
+            exchange: Exchange::Binance,
+            symbol: Symbol::Spot(SpotPair::EthUsdt),
+            broker: DataBroker::Binance,
+        }
+    }
+
+    /// A market without any live trades, not even a slot in the repository.
+    fn sol_market() -> MarketId {
+        MarketId {
+            exchange: Exchange::Binance,
+            symbol: Symbol::Spot(SpotPair::SolUsdt),
+            broker: DataBroker::Binance,
+        }
+    }
+
+    fn named_agent(name: &str) -> AgentIdentifier {
+        AgentIdentifier::Named(Arc::new(name.to_string()))
+    }
+
+    /// BTC and ETH with:
+    /// - agent A: active trades 1 (BTC) and 2 (ETH), pending order 4 (BTC)
+    /// - agent B: active trade 3 (BTC), pending order 5 (ETH)
+    ///
+    /// Agent C has no trades.
+    fn setup_two_markets() -> States {
+        let (a, b) = (named_agent("a"), named_agent("b"));
+        let (btc, eth) = (mock_market(), eth_market());
+        let mut states = States::with_capacity(&[btc, eth], 10);
+
+        states.insert_new_live(btc, mock_active_trade_for(&a, 1, 1.0));
+        states.insert_new_live(eth, mock_active_trade_for(&a, 2, 1.0));
+        states.insert_new_live(btc, mock_active_trade_for(&b, 3, 1.0));
+        states.insert_new_live(btc, mock_pending_trade_for(&a, 4));
+        states.insert_new_live(eth, mock_pending_trade_for(&b, 5));
+
+        // PRE-CHECK: every trade is indexed and the vectors hold what we set up
+        assert_eq!(states.live_index.len(), 5);
+        assert_eq!(states.get_live_trades(&btc).len(), 3);
+        assert_eq!(states.get_live_trades(&eth).len(), 2);
+        check_invariants(&states);
+        states
+    }
+
+    fn trade_id_of(state: Option<&State>) -> Option<TradeId> {
+        state.map(State::trade_id)
+    }
+
+    #[test]
+    fn test_find_active_trade_for_agent_in_market_is_scoped_to_the_market() {
+        let states = setup_two_markets();
+        let (a, b, c) = (named_agent("a"), named_agent("b"), named_agent("c"));
+        let (btc, eth, sol) = (mock_market(), eth_market(), sol_market());
+
+        // Each agent gets its own trade of that market, never the other
+        // market's trade and never another agent's trade.
+        let find =
+            |id, market| trade_id_of(states.find_active_trade_for_agent_in_market(id, market));
+        assert_eq!(find(&a, &btc), Some(TradeId(1)));
+        assert_eq!(find(&a, &eth), Some(TradeId(2)));
+        assert_eq!(find(&b, &btc), Some(TradeId(3)));
+
+        // Agent B only has a pending order in ETH, which is not a position.
+        assert_eq!(find(&b, &eth), None);
+        // No trades of this agent, and no live trades in this market.
+        assert_eq!(find(&c, &btc), None);
+        assert_eq!(find(&a, &sol), None);
+        check_invariants(&states);
+    }
+
+    #[test]
+    fn test_find_pending_trade_for_agent_in_market_is_scoped_to_the_market() {
+        let states = setup_two_markets();
+        let (a, b, c) = (named_agent("a"), named_agent("b"), named_agent("c"));
+        let (btc, eth, sol) = (mock_market(), eth_market(), sol_market());
+
+        let find =
+            |id, market| trade_id_of(states.find_pending_trade_for_agent_in_market(id, market));
+        assert_eq!(find(&a, &btc), Some(TradeId(4)));
+        assert_eq!(find(&b, &eth), Some(TradeId(5)));
+
+        // Active positions are ignored, and so are the other market's orders.
+        assert_eq!(find(&a, &eth), None);
+        assert_eq!(find(&b, &btc), None);
+        assert_eq!(find(&c, &eth), None);
+        assert_eq!(find(&b, &sol), None);
+        check_invariants(&states);
+    }
+
+    #[test]
+    fn test_any_in_market_variants_agree_with_find_in_market_variants() {
+        let states = setup_two_markets();
+        let agents = [named_agent("a"), named_agent("b"), named_agent("c")];
+        let markets = [mock_market(), eth_market(), sol_market()];
+
+        for id in &agents {
+            for market in &markets {
+                assert_eq!(
+                    states.any_active_trade_for_agent_in_market(id, market),
+                    states
+                        .find_active_trade_for_agent_in_market(id, market)
+                        .is_some(),
+                    "active, agent {id:?}, market {market:?}"
+                );
+                assert_eq!(
+                    states.any_pending_trade_for_agent_in_market(id, market),
+                    states
+                        .find_pending_trade_for_agent_in_market(id, market)
+                        .is_some(),
+                    "pending, agent {id:?}, market {market:?}"
+                );
+            }
+        }
+        check_invariants(&states);
+    }
+
+    #[test]
+    fn test_cross_market_queries_see_the_other_market_but_in_market_queries_do_not() {
+        // Agent D holds a position and agent E waits for a fill, both only in
+        // ETH. This is the mistake the `*_in_market` variants exist to avoid.
+        let (d, e) = (named_agent("d"), named_agent("e"));
+        let (btc, eth) = (mock_market(), eth_market());
+        let mut states = States::with_capacity(&[btc, eth], 10);
+        states.insert_new_live(eth, mock_active_trade_for(&d, 1, 1.0));
+        states.insert_new_live(eth, mock_pending_trade_for(&e, 2));
+        check_invariants(&states);
+
+        // Across all markets, the ETH trade answers the question.
+        assert!(states.any_active_trade_for_agent(&d));
+        assert!(states.any_pending_trade_for_agent(&e));
+        let (market, found) = states.find_active_trade_for_agent(&d).unwrap();
+        assert_eq!(market, eth);
+        assert!(found.is_active() && found.agent_id() == &d);
+        let (market, found) = states.find_pending_trade_for_agent(&e).unwrap();
+        assert_eq!(market, eth);
+        assert!(found.is_pending() && found.agent_id() == &e);
+
+        // For BTC, there is nothing.
+        assert!(!states.any_active_trade_for_agent_in_market(&d, &btc));
+        assert!(!states.any_pending_trade_for_agent_in_market(&e, &btc));
+        assert!(
+            states
+                .find_active_trade_for_agent_in_market(&d, &btc)
+                .is_none()
+        );
+        assert!(
+            states
+                .find_pending_trade_for_agent_in_market(&e, &btc)
+                .is_none()
+        );
+
+        // For ETH, they agree with the cross-market answer.
+        assert!(states.any_active_trade_for_agent_in_market(&d, &eth));
+        assert!(states.any_pending_trade_for_agent_in_market(&e, &eth));
         check_invariants(&states);
     }
 }

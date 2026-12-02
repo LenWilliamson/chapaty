@@ -136,6 +136,27 @@ impl<K: Ord, V, const N: usize> SortedVecMap<K, V, N> {
         }
     }
 
+    /// Creates an empty `SortedVecMap` with room for at least `capacity`
+    /// entries, that stores up to `N` entries inline.
+    ///
+    /// Like [`with_capacity`](Self::with_capacity), but for a different inline
+    /// size. A `capacity` of at most `N` does not allocate, because the entries
+    /// fit inline.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use chapaty::sorted_vec_map::SortedVecMap;
+    /// let map: SortedVecMap<i32, String, 2> = SortedVecMap::with_capacity_inline(5);
+    /// assert!(map.capacity() >= 5);
+    /// ```
+    #[must_use]
+    pub fn with_capacity_inline(capacity: usize) -> Self {
+        Self {
+            inner: SmallVec::with_capacity(capacity),
+        }
+    }
+
     /// Returns the number of elements in the map.
     ///
     /// # Examples
