@@ -1224,7 +1224,7 @@ impl States {
     /// Executes a transaction on a specific trade location (Hot or Cold).
     ///
     /// # Safety
-    /// This uses `StateGuard` to clone the state first. The vector is NOT
+    /// The closure works on a single clone of the state. The vector is NOT
     /// modified until the closure returns successfully and `guard.commit()`
     /// is called.
     fn modify_state_at<F, R>(&mut self, m_id: MarketId, idx: usize, f: F) -> ChapatyResult<R>
@@ -1232,7 +1232,7 @@ impl States {
         // Closure returns a clear 'Transition' struct
         F: FnOnce(State) -> ChapatyResult<Transition<R>>,
     {
-        // 1. Create Guard (Clones state, leaves vector untouched)
+        // 1. Create Guard (leaves vector untouched)
         let guard = StateGuard::new(self, m_id, idx)?;
 
         // 2. Work on the Clone
@@ -1280,8 +1280,8 @@ impl States {
 /// (Archive) storage.
 ///
 /// # Mechanism
-/// 1. `new()`: Clones the state from source vector. Does NOT remove it yet
-///    (Snapshot).
+/// 1. `new()`: Checks that the slot exists. The state stays in the source
+///    vector, nothing is cloned or removed yet.
 /// 2. `commit()`: Determines if state stays Hot or moves to Cold.
 ///    - If Hot->Hot: Overwrites the slot in-place (O(1)).
 ///    - If Hot->Cold: Swap-removes from Hot, pushes to Cold (O(1)).
@@ -1292,7 +1292,6 @@ impl States {
 struct StateGuard<'a> {
     market_id: MarketId,
     idx: usize,
-    working_state: Option<State>,
 
     live_vec: &'a mut Vec<State>,
     archive_vec: &'a mut Vec<State>,
@@ -1304,31 +1303,31 @@ impl<'a> StateGuard<'a> {
         let live_vec = states.live.entry(market_id).or_default();
         let archive_vec = states.archive.entry(market_id).or_default();
 
-        let working_copy = live_vec.get(idx).cloned().ok_or_else(|| {
-            SystemError::IndexOutOfBounds(format!("Idx {} len {}", idx, live_vec.len()))
-        })?;
+        if idx >= live_vec.len() {
+            return Err(SystemError::IndexOutOfBounds(format!(
+                "Idx {} len {}",
+                idx,
+                live_vec.len()
+            ))
+            .into());
+        }
 
         Ok(Self {
             market_id,
             idx,
-            working_state: Some(working_copy),
             live_vec,
             archive_vec,
             live_index: &mut states.live_index,
         })
     }
 
-    const fn get(&self) -> &State {
-        #[expect(
-            clippy::expect_used,
-            reason = "StateGuard enforces an structural invariant where `working_state` must be valid."
-        )]
-        self.working_state
-            .as_ref()
-            .expect("StateGuard invariant violated: state missing")
+    /// The state this guard was created for. It stays untouched in the live
+    /// vector until `commit`.
+    fn get(&self) -> &State {
+        &self.live_vec[self.idx]
     }
 
-    fn commit(mut self, new_state: State) {
+    fn commit(self, new_state: State) {
         let uid = new_state.trade_id();
 
         if new_state.is_active() || new_state.is_pending() {
@@ -1354,7 +1353,6 @@ impl<'a> StateGuard<'a> {
             // 4. Log to Archive
             self.archive_vec.push(new_state);
         }
-        self.working_state = None;
     }
 }
 
