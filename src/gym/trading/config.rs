@@ -11,8 +11,9 @@ use crate::{
     data::{
         common::{ProfileAggregation, RiskMetricsConfig},
         domain::{
-            ContractMonth, ContractYear, CountryCode, DataBroker, EconomicCategory,
-            EconomicEventImpact, Exchange, FutureContract, FutureRoot, Period, SpotPair, Symbol,
+            AggregatedPrice, ContractMonth, ContractYear, CountryCode, DataBroker,
+            EconomicCategory, EconomicEventImpact, Exchange, FutureContract, FutureRoot, Period,
+            SessionWindow, SpotPair, Symbol,
         },
         episode::EpisodeLength,
         filter::{EconomicCalendarPolicy, FilterConfig},
@@ -23,7 +24,10 @@ use crate::{
     },
     error::{ChapatyResult, EnvError},
     gym::InvalidActionPenalty,
-    indicator::{batch::ohlcv::BatchOhlcvIndicator, config::SmaWindow},
+    indicator::{
+        batch::ohlcv::{BatchOhlcvIndicator, SessionCfg},
+        config::SmaWindow,
+    },
     transport::source::{DataSource, SourceGroup},
 };
 
@@ -521,6 +525,73 @@ pub enum EnvPreset {
     /// Employment (High impact) event are excluded from simulation.
     NinjaTraderCme6eu61m5mUsEmpHighEventsOnly,
 
+    /// **EUR/USD 15-Minute Futures (`NinjaTrader`, CME 6eu6)**
+    ///
+    /// A medium-frequency intraday environment for price-action strategies on
+    /// EUR/USD futures, such as fair value gap setups on the 15-minute
+    /// timeframe. All trading days in `2006..=2026` are eligible for
+    /// simulation.
+    ///
+    /// # Episode Length
+    ///
+    /// [`EpisodeLength::Infinite`] (Default)
+    ///
+    /// # Available IDs
+    ///
+    /// ```rust
+    /// # use chapaty::prelude::*;
+    /// let ohlcv_id = OhlcvId {
+    ///     broker: DataBroker::NinjaTrader,
+    ///     exchange: Exchange::Cme,
+    ///     symbol: Symbol::Future(FutureContract {
+    ///         root: FutureRoot::EurUsd,
+    ///         month: ContractMonth::December,
+    ///         year: ContractYear::Y6,
+    ///     }),
+    ///     period: Period::Minute(15),
+    /// };
+    /// ```
+    NinjaTraderCme6eu615m,
+
+    /// **E-mini S&P 500 1-Minute Futures with US Overnight Range
+    /// (`NinjaTrader`, CME es6)**
+    ///
+    /// A high-frequency intraday environment for opening-range and reversal
+    /// strategies on E-mini S&P 500 futures. The 1-minute OHLCV data carries
+    /// the US overnight session range (16:00 to 09:30 New York time, priced
+    /// with the `HLC3` aggregation), which is available to the agent as soon
+    /// as the session closes. All trading days in `2006..=2026` are eligible
+    /// for simulation.
+    ///
+    /// # Episode Length
+    ///
+    /// [`EpisodeLength::Day`]
+    ///
+    /// # Available IDs
+    ///
+    /// ```rust
+    /// # use chapaty::prelude::*;
+    /// let ohlcv_id = OhlcvId {
+    ///     broker: DataBroker::NinjaTrader,
+    ///     exchange: Exchange::Cme,
+    ///     symbol: Symbol::Future(FutureContract {
+    ///         root: FutureRoot::EminiSp500,
+    ///         month: ContractMonth::December,
+    ///         year: ContractYear::Y6,
+    ///     }),
+    ///     period: Period::Minute(1),
+    /// };
+    ///
+    /// let session_id = OhlcvSessionId {
+    ///     parent: ohlcv_id,
+    ///     cfg: SessionCfg {
+    ///         window: SessionWindow::us_overnight(),
+    ///         price_aggregation: AggregatedPrice::Hlc3,
+    ///     },
+    /// };
+    /// ```
+    NinjaTraderCmeEs61mUsOvernightRange,
+
     /// **BTC/USDT Daily Spot with SMA Crossover (Binance)**
     ///
     /// A daily timeframe environment pre-configured with SMA(20) and SMA(50)
@@ -1010,6 +1081,56 @@ impl From<EnvPreset> for EnvConfig {
                     .with_filter_config(filter)
                     .add_economic_calendar(source, calendar)
                     .with_trade_hint(4)
+            }
+            EnvPreset::NinjaTraderCme6eu615m => {
+                let ohlcv = OhlcvFutureQuery {
+                    broker: DataBroker::NinjaTrader,
+                    symbol: Symbol::Future(FutureContract {
+                        root: FutureRoot::EurUsd,
+                        month: ContractMonth::December,
+                        year: ContractYear::Y6,
+                    }),
+                    exchange: Some(Exchange::Cme),
+                    period: Period::Minute(15),
+                    batch_size: 1000,
+                    indicators: vec![],
+                };
+                let filter = FilterConfig {
+                    allowed_years: Some((2006..=2026).collect::<BTreeSet<_>>()),
+                    ..FilterConfig::default()
+                };
+                Self::default()
+                    .add_ohlcv_future(source, ohlcv)
+                    .with_episode_length(EpisodeLength::Infinite)
+                    .with_filter_config(filter)
+                    .with_trade_hint(1)
+            }
+            EnvPreset::NinjaTraderCmeEs61mUsOvernightRange => {
+                let session = SessionCfg {
+                    window: SessionWindow::us_overnight(),
+                    price_aggregation: AggregatedPrice::Hlc3,
+                };
+                let ohlcv = OhlcvFutureQuery {
+                    broker: DataBroker::NinjaTrader,
+                    symbol: Symbol::Future(FutureContract {
+                        root: FutureRoot::EminiSp500,
+                        month: ContractMonth::December,
+                        year: ContractYear::Y6,
+                    }),
+                    exchange: Some(Exchange::Cme),
+                    period: Period::Minute(1),
+                    batch_size: 1000,
+                    indicators: vec![BatchOhlcvIndicator::OvernightRange(session)],
+                };
+                let filter = FilterConfig {
+                    allowed_years: Some((2006..=2026).collect::<BTreeSet<_>>()),
+                    ..FilterConfig::default()
+                };
+                Self::default()
+                    .add_ohlcv_future(source, ohlcv)
+                    .with_episode_length(EpisodeLength::Day)
+                    .with_filter_config(filter)
+                    .with_trade_hint(2)
             }
             EnvPreset::BinanceBtcUsdt1dSma20Sma50 => {
                 let market_config = OhlcvSpotQuery {
