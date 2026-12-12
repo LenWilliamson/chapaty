@@ -1396,10 +1396,7 @@ struct Transition<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        panic::{self, AssertUnwindSafe},
-        sync::Arc,
-    };
+    use std::panic::{self, AssertUnwindSafe};
 
     use chrono::Duration;
 
@@ -1410,7 +1407,10 @@ mod tests {
             episode::Episode,
             event::{Ohlcv, OhlcvId},
         },
-        gym::trading::{ExecutionBias, config::EnvConfig},
+        gym::{
+            AgentName,
+            trading::{ExecutionBias, config::EnvConfig},
+        },
         sim::{
             cursor_group::CursorGroup,
             data::{SimulationData, SimulationDataBuilder, Streams},
@@ -2591,7 +2591,7 @@ mod tests {
     }
 
     fn named_agent(name: &str) -> AgentIdentifier {
-        AgentIdentifier::Named(Arc::new(name.to_string()))
+        AgentIdentifier::Custom(AgentName::new(name).unwrap())
     }
 
     /// BTC and ETH with:

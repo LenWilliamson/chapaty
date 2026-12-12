@@ -1,4 +1,4 @@
-use std::{env, fs, path::Path, sync::Arc, time::Instant};
+use std::{env, fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
 use chapaty::prelude::*;
@@ -30,9 +30,12 @@ struct NoOpAgent {
 }
 
 impl Default for NoOpAgent {
+    #[expect(clippy::expect_used, reason = "the literal is a valid agent name")]
     fn default() -> Self {
         Self {
-            agent_id: AgentIdentifier::Named(Arc::new("NoOpAgent".to_string())),
+            agent_id: AgentIdentifier::Custom(
+                AgentName::new("NoOpAgent").expect("the literal is a valid agent name"),
+            ),
         }
     }
 }

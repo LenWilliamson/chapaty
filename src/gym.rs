@@ -1,7 +1,7 @@
-use std::{str::FromStr, sync::Arc};
+use std::{fmt::Display, str::FromStr, sync::Arc};
 
 use serde::{Deserialize, Serialize};
-use strum::{Display, EnumString};
+use strum::Display;
 
 use crate::error::{AgentError, ChapatyResult, DataError};
 
@@ -249,33 +249,107 @@ fn decimal_places(value: &str) -> ChapatyResult<i32> {
 /// reports.
 ///
 /// This enum is designed to help identify which agent performed a specific
-/// action during the backtesting or trading process. Each variant contains a
-/// `String` that uniquely identifies the agent for reporting purposes.
+/// action during the backtesting or trading process. A custom agent carries a
+/// validated [`AgentName`] that uniquely identifies it for reporting purposes.
 ///
-/// The `String` can represent custom agent names or predefined types (e.g.,
+/// The name can be a custom agent name or a predefined type (e.g.,
 /// "`NewsCounter`").
+///
+/// # Examples
+///
+/// ```
+/// # use chapaty::prelude::*;
+/// let id = AgentIdentifier::Custom(AgentName::new("NewsCounter")?);
+/// assert_eq!(id.to_string(), "NewsCounter");
+/// # Ok::<(), ChapatyError>(())
+/// ```
 #[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    Display,
-    Default,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    EnumString,
+    Clone, Debug, PartialEq, Eq, Hash, Display, Default, PartialOrd, Ord, Serialize, Deserialize,
 )]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum AgentIdentifier {
     /// A custom user-defined agent.
     #[strum(to_string = "{0}")]
-    Named(Arc<String>),
+    Custom(AgentName),
 
     #[default]
     Random,
+}
+
+impl FromStr for AgentIdentifier {
+    type Err = crate::error::ChapatyError;
+
+    /// Parses the output of [`Display`]: `"RANDOM"` is
+    /// [`AgentIdentifier::Random`] and any other text is the name of a custom
+    /// agent.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s == Self::Random.to_string() {
+            Ok(Self::Random)
+        } else {
+            AgentName::new(s).map(Self::Custom)
+        }
+    }
+}
+
+/// The validated name of a custom agent.
+///
+/// A name is not empty and has at most [`AgentName::MAX_LEN`] characters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AgentName {
+    inner: Arc<str>,
+}
+
+impl AgentName {
+    /// The most characters a name can have.
+    pub const MAX_LEN: usize = 64;
+
+    /// Creates an agent name.
+    ///
+    /// # Errors
+    /// Returns an error when `name` is empty or has more than
+    /// [`AgentName::MAX_LEN`] characters.
+    pub fn new(name: impl AsRef<str>) -> ChapatyResult<Self> {
+        let name = name.as_ref();
+        let len = name.chars().count();
+
+        if len == 0 {
+            return Err(
+                AgentError::InvalidInput("agent name must not be empty".to_string()).into(),
+            );
+        }
+        if len > Self::MAX_LEN {
+            return Err(AgentError::InvalidInput(format!(
+                "agent name must have at most {} characters, got {len}",
+                Self::MAX_LEN
+            ))
+            .into());
+        }
+
+        Ok(Self {
+            inner: Arc::from(name),
+        })
+    }
+}
+
+impl Display for AgentName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.inner)
+    }
+}
+
+impl TryFrom<String> for AgentName {
+    type Error = crate::error::ChapatyError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(name)
+    }
+}
+
+impl From<AgentName> for String {
+    fn from(name: AgentName) -> Self {
+        name.inner.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -332,5 +406,53 @@ mod tests {
         assert!(GridAxis::new("0.0", "inf", "0.1").is_err());
         assert!(GridAxis::new("NaN", "1.0", "0.1").is_err());
         assert!(GridAxis::new("abc", "1.0", "0.1").is_err());
+    }
+
+    #[test]
+    fn agent_name_rejects_empty_and_too_long_names() {
+        assert!(AgentName::new("").is_err());
+        assert!(AgentName::new("a".repeat(AgentName::MAX_LEN)).is_ok());
+        assert!(AgentName::new("a".repeat(AgentName::MAX_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn agent_name_limit_counts_characters_not_bytes() {
+        // Each "ä" is two bytes, so this is 64 characters but 128 bytes.
+        assert!(AgentName::new("ä".repeat(AgentName::MAX_LEN)).is_ok());
+    }
+
+    #[test]
+    fn custom_identifier_displays_its_name() -> ChapatyResult<()> {
+        assert_eq!(
+            AgentIdentifier::Custom(AgentName::new("NewsCounter")?).to_string(),
+            "NewsCounter"
+        );
+        assert_eq!(AgentIdentifier::Random.to_string(), "RANDOM");
+        Ok(())
+    }
+
+    #[test]
+    fn identifier_parses_what_it_displays() -> ChapatyResult<()> {
+        for id in [
+            AgentIdentifier::Custom(AgentName::new("NewsCounter")?),
+            AgentIdentifier::Random,
+        ] {
+            assert_eq!(id.to_string().parse::<AgentIdentifier>()?, id);
+        }
+        assert!("".parse::<AgentIdentifier>().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn deserializing_an_agent_name_enforces_the_limit() -> ChapatyResult<()> {
+        let id = AgentIdentifier::Custom(AgentName::new("NewsCounter")?);
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, r#"{"Custom":"NewsCounter"}"#);
+        let back: AgentIdentifier = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, id);
+
+        let too_long = format!(r#"{{"Custom":"{}"}}"#, "a".repeat(AgentName::MAX_LEN + 1));
+        assert!(serde_json::from_str::<AgentIdentifier>(&too_long).is_err());
+        Ok(())
     }
 }
