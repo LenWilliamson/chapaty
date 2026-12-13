@@ -1,4 +1,4 @@
-use std::{env, fs, path::Path, sync::Arc, time::Instant};
+use std::{env, fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
 use chapaty::prelude::*;
@@ -12,17 +12,15 @@ const LEADERBOARD_TOP_K: usize = 10;
 const GRID_SIZE: usize = 400;
 const REPORTS_SUBDIR: &str = "examples/reports/quickstart";
 
-// ================================================================================================
-// No-Op Agent
-//
-// A placeholder agent that never trades. It exists only to demonstrate the
-// evaluation API (single-agent journals + parallel leaderboards) and the
-// logging setup, without bundling any real strategy logic into the core crate.
-//
-// For real, ready-to-run strategies, see chapaty-garden:
-// https://github.com/LenWilliamson/chapaty-garden
-// ================================================================================================
-
+/// A placeholder agent that never trades.
+///
+/// It exists only to demonstrate the evaluation API (single-agent journals and
+/// parallel leaderboards) and the logging setup, without bundling any real
+/// strategy logic into the core crate.
+///
+/// For real, ready-to-run strategies, see
+/// [chapaty-garden](https://github.com/LenWilliamson/chapaty-garden) or browse
+/// them at <https://chapaty.com/strategies>.
 #[derive(Clone, Serialize)]
 struct NoOpAgent {
     #[serde(skip)]
@@ -30,9 +28,12 @@ struct NoOpAgent {
 }
 
 impl Default for NoOpAgent {
+    #[expect(clippy::expect_used, reason = "the literal is a valid agent name")]
     fn default() -> Self {
         Self {
-            agent_id: AgentIdentifier::Named(Arc::new("NoOpAgent".to_string())),
+            agent_id: AgentIdentifier::Custom(
+                AgentName::new("NoOpAgent").expect("the literal is a valid agent name"),
+            ),
         }
     }
 }
@@ -44,10 +45,10 @@ impl Agent for NoOpAgent {
 
     fn reset(&mut self) {}
 
-    // `act` is called millions of times.
-    // Keep logging here at `debug` so it stays silent under the default `info`
-    // filter.
     fn act(&mut self, _obs: Observation) -> ChapatyResult<Actions> {
+        // `act` is called millions of times.
+        // Keep logging here at `debug` so it stays silent under the default
+        // `info` filter.
         debug!("Returning no actions, guaranteeing 0 trades");
         Ok(Actions::no_op())
     }

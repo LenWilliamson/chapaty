@@ -164,8 +164,6 @@ impl Trade<Pending> {
 
 #[cfg(test)]
 mod test {
-    use std::sync::Arc;
-
     use super::*;
     use crate::{
         data::{
@@ -178,7 +176,7 @@ mod test {
             view::MarketView,
         },
         gym::{
-            AgentIdentifier,
+            AgentIdentifier, AgentName,
             trading::{
                 config::{EnvConfig, ExecutionBias},
                 types::{TerminationReason, TradeKind},
@@ -708,7 +706,7 @@ mod test {
         let trade = create_long_pending(1.09000, None, None);
 
         let cmd = CancelCmd {
-            agent_id: AgentIdentifier::Named(Arc::new("Different".to_string())),
+            agent_id: AgentIdentifier::Custom(AgentName::new("Different").unwrap()),
             trade_id: trade.uid,
         };
 

@@ -1,9 +1,7 @@
-use std::sync::Arc;
-
 use crate::{
     error::ChapatyResult,
     gym::{
-        AgentIdentifier,
+        AgentIdentifier, AgentName,
         trading::{action::Actions, observation::Observation},
     },
 };
@@ -18,9 +16,14 @@ pub trait Agent {
 
     /// Optional agent name for logging/debugging.
     fn identifier(&self) -> AgentIdentifier {
-        AgentIdentifier::Named(Arc::new(
-            "UnnamedAgent: override Agent::identifier()".to_string(),
-        ))
+        #[expect(
+            clippy::expect_used,
+            reason = "the literal is a valid agent name, which `default_identifier_is_a_valid_agent_name` pins"
+        )]
+        AgentIdentifier::Custom(
+            AgentName::new("UnnamedAgent: override Agent::identifier()")
+                .expect("the default agent name is valid"),
+        )
     }
 
     /// Reset internal state at the end of an episode. Default is no-op.
@@ -38,5 +41,26 @@ impl Agent for Box<dyn Agent> {
 
     fn reset(&mut self) {
         (**self).reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct UnnamedAgent;
+
+    impl Agent for UnnamedAgent {
+        fn act(&mut self, _obs: Observation) -> ChapatyResult<Actions> {
+            Ok(Actions::default())
+        }
+    }
+
+    #[test]
+    fn default_identifier_is_a_valid_agent_name() {
+        assert_eq!(
+            UnnamedAgent.identifier().to_string(),
+            "UnnamedAgent: override Agent::identifier()"
+        );
     }
 }
