@@ -124,6 +124,12 @@ pub enum ExecutionBias {
 /// // Modify the config as needed
 /// ```
 ///
+/// **Futures contracts:** Futures presets do not encode a contract month or
+/// year in their name. A preset always points to the **front-month** contract
+/// (for example `6E` or `ES`), and the contract in its IDs is updated whenever
+/// the data is rolled. Read the contract from the IDs listed in each variant's
+/// docs.
+///
 /// **Future Roadmap:** Currently, building a customized `EnvConfig` from
 /// scratch via `chapaty::make()` requires you to host your own Chapaty gRPC
 /// server for the raw historical data. Once the managed Chapaty API is publicly
@@ -373,7 +379,7 @@ pub enum EnvPreset {
     BinanceBtcUsdt1m15m,
 
     /// **EUR/USD 1-Minute + 5-Minute Futures with US Employment News —
-    /// Unrestricted (`NinjaTrader`, CME 6eu6)**
+    /// Unrestricted (`NinjaTrader`, CME 6E)**
     ///
     /// A multi-resolution intraday environment with 1-minute and 5-minute
     /// EUR/USD futures and US high-impact employment calendar data. The
@@ -426,10 +432,10 @@ pub enum EnvPreset {
     /// [`EconomicCalendarPolicy::Unrestricted`] — no day-level filtering. All
     /// days in `2008..=2026` are eligible for simulation. The economic
     /// calendar serves as contextual data only.
-    NinjaTraderCme6eu61m5mUsEmpHigh,
+    NinjaTraderCme6e1m5mUsEmpHigh,
 
     /// **EUR/USD 1-Minute Futures with US Employment News — Events Only
-    /// (`NinjaTrader`, CME 6eu6)**
+    /// (`NinjaTrader`, CME 6E)**
     ///
     /// A high-frequency intraday environment for news-driven strategies on
     /// EUR/USD futures, such as breakout or fade entries around scheduled
@@ -469,10 +475,10 @@ pub enum EnvPreset {
     ///
     /// [`EconomicCalendarPolicy::OnlyWithEvents`] — days without a matching US
     /// Employment (High impact) event are excluded from simulation.
-    NinjaTraderCme6eu61mUsEmpHighEventsOnly,
+    NinjaTraderCme6e1mUsEmpHighEventsOnly,
 
     /// **EUR/USD 1-Minute + 5-Minute Futures with US Employment News — Events
-    /// Only (`NinjaTrader`, CME 6eu6)**
+    /// Only (`NinjaTrader`, CME 6E)**
     ///
     /// A multi-resolution intraday environment combining 1-minute and 5-minute
     /// futures data for hybrid news strategies that use different
@@ -523,9 +529,9 @@ pub enum EnvPreset {
     ///
     /// [`EconomicCalendarPolicy::OnlyWithEvents`] — days without a matching US
     /// Employment (High impact) event are excluded from simulation.
-    NinjaTraderCme6eu61m5mUsEmpHighEventsOnly,
+    NinjaTraderCme6e1m5mUsEmpHighEventsOnly,
 
-    /// **EUR/USD 15-Minute Futures (`NinjaTrader`, CME 6eu6)**
+    /// **EUR/USD 15-Minute Futures (`NinjaTrader`, CME 6E)**
     ///
     /// A medium-frequency intraday environment for price-action strategies on
     /// EUR/USD futures, such as fair value gap setups on the 15-minute
@@ -551,10 +557,10 @@ pub enum EnvPreset {
     ///     period: Period::Minute(15),
     /// };
     /// ```
-    NinjaTraderCme6eu615m,
+    NinjaTraderCme6e15m,
 
     /// **E-mini S&P 500 1-Minute Futures with US Overnight Range
-    /// (`NinjaTrader`, CME es6)**
+    /// (`NinjaTrader`, CME ES)**
     ///
     /// A high-frequency intraday environment for opening-range and reversal
     /// strategies on E-mini S&P 500 futures. The 1-minute OHLCV data carries
@@ -590,7 +596,7 @@ pub enum EnvPreset {
     ///     },
     /// };
     /// ```
-    NinjaTraderCmeEs61mUsOvernightRange,
+    NinjaTraderCmeEs1mUsOvernightRange,
 
     /// **BTC/USDT Daily Spot with SMA Crossover (Binance)**
     ///
@@ -709,7 +715,7 @@ pub enum EnvPreset {
     BinanceBtcUsdt1h1mTpo1d1Usdt,
 
     /// **EUR/USD 1-Minute Futures with Daily TPO Profile (`NinjaTrader`, CME
-    /// 6eu6)**
+    /// 6E)**
     ///
     /// An intraday futures environment with 1-minute EUR/USD OHLCV data and a
     /// daily-aggregated TPO (Market Profile) using tick-level bin size
@@ -748,7 +754,7 @@ pub enum EnvPreset {
     ///     },
     /// };
     /// ```
-    NinjaTraderCme6eu61mTpo1d,
+    NinjaTraderCme6e1mTpo1d,
 }
 
 impl From<EnvPreset> for EnvConfig {
@@ -958,7 +964,7 @@ impl From<EnvPreset> for EnvConfig {
                     .with_episode_length(EpisodeLength::Infinite)
                     .with_filter_config(filter)
             }
-            EnvPreset::NinjaTraderCme6eu61m5mUsEmpHigh => {
+            EnvPreset::NinjaTraderCme6e1m5mUsEmpHigh => {
                 let ohlcv_1m = OhlcvFutureQuery {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
@@ -1003,7 +1009,7 @@ impl From<EnvPreset> for EnvConfig {
                     .add_economic_calendar(source, calendar)
                     .with_trade_hint(4)
             }
-            EnvPreset::NinjaTraderCme6eu61mUsEmpHighEventsOnly => {
+            EnvPreset::NinjaTraderCme6e1mUsEmpHighEventsOnly => {
                 let ohlcv = OhlcvFutureQuery {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
@@ -1036,7 +1042,7 @@ impl From<EnvPreset> for EnvConfig {
                     .add_economic_calendar(source, calendar)
                     .with_trade_hint(2)
             }
-            EnvPreset::NinjaTraderCme6eu61m5mUsEmpHighEventsOnly => {
+            EnvPreset::NinjaTraderCme6e1m5mUsEmpHighEventsOnly => {
                 let ohlcv_1m = OhlcvFutureQuery {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
@@ -1082,7 +1088,7 @@ impl From<EnvPreset> for EnvConfig {
                     .add_economic_calendar(source, calendar)
                     .with_trade_hint(4)
             }
-            EnvPreset::NinjaTraderCme6eu615m => {
+            EnvPreset::NinjaTraderCme6e15m => {
                 let ohlcv = OhlcvFutureQuery {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
@@ -1105,7 +1111,7 @@ impl From<EnvPreset> for EnvConfig {
                     .with_filter_config(filter)
                     .with_trade_hint(1)
             }
-            EnvPreset::NinjaTraderCmeEs61mUsOvernightRange => {
+            EnvPreset::NinjaTraderCmeEs1mUsOvernightRange => {
                 let session = SessionCfg {
                     window: SessionWindow::us_overnight(),
                     price_aggregation: AggregatedPrice::Hlc3,
@@ -1231,7 +1237,7 @@ impl From<EnvPreset> for EnvConfig {
                     .with_episode_length(EpisodeLength::Day)
                     .with_filter_config(filter)
             }
-            EnvPreset::NinjaTraderCme6eu61mTpo1d => {
+            EnvPreset::NinjaTraderCme6e1mTpo1d => {
                 let ohlcv = OhlcvFutureQuery {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
