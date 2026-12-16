@@ -372,7 +372,7 @@ pub struct TpoId {
 /// A complete Market Profile (TPO) Snapshot.
 ///
 /// Measures time spent at specific price levels during the window.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, PartialOrd)]
 pub struct Tpo {
     // === Metadata ===
     pub open_timestamp: DateTime<Utc>,
@@ -518,7 +518,7 @@ pub struct VolumeProfileId {
 ///   volume.
 /// - **VA (Value Area):** The price range containing a specified percentage of
 ///   total volume.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, PartialOrd)]
 pub struct VolumeProfile {
     // === Temporal Metadata ===
     /// The start time of the profile window.
@@ -744,7 +744,7 @@ pub struct EconomicCalendarId {
     pub importance: Option<EconomicEventImpact>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, PartialOrd)]
 pub struct EconomicEvent {
     /// UTC timestamp of the event.
     pub timestamp: DateTime<Utc>,

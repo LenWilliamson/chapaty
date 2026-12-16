@@ -109,6 +109,96 @@ pub type OhlcvSessionView<'env> = View<'env, OhlcvSessionId>;
 pub type AtrView<'env> = View<'env, AtrId>;
 pub type RocView<'env> = View<'env, RocId>;
 
+/// A stream ID that [`MarketView`] can open a typed [`View`] for.
+pub trait ViewableId: StreamId + 'static {
+    /// Returns the view over all streams of this ID type.
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self>;
+}
+
+impl ViewableId for OhlcvId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv()
+    }
+}
+
+impl ViewableId for TradesId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades()
+    }
+}
+
+impl ViewableId for EconomicCalendarId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.economic_calendar()
+    }
+}
+
+impl ViewableId for VolumeProfileId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.volume_profile()
+    }
+}
+
+impl ViewableId for TpoId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.tpo()
+    }
+}
+
+impl ViewableId for EmaId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ema()
+    }
+}
+
+impl ViewableId for SmaId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.sma()
+    }
+}
+
+impl ViewableId for RsiId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.rsi()
+    }
+}
+
+impl ViewableId for TradesVwapId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades_vwap()
+    }
+}
+
+impl ViewableId for OhlcvVwapId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv_vwap()
+    }
+}
+
+impl ViewableId for TradesSessionId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades_session()
+    }
+}
+
+impl ViewableId for OhlcvSessionId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv_session()
+    }
+}
+
+impl ViewableId for AtrId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.atr()
+    }
+}
+
+impl ViewableId for RocId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.roc()
+    }
+}
+
 impl<'env, S: StreamId> View<'env, S> {
     /// Each stream with the events visible at the current step.
     ///
@@ -292,10 +382,22 @@ impl<'env> MarketView<'env> {
             cursor: self.cursor.roc(),
         }
     }
+
+    /// Returns the view for the stream kind that `S` belongs to.
+    ///
+    /// This is the generic counterpart of the per-kind accessors such as
+    /// [`MarketView::ohlcv`]: `market_view.view::<OhlcvId>()` equals
+    /// `market_view.ohlcv()`.
+    #[must_use]
+    pub fn view<S: ViewableId>(&self) -> View<'env, S> {
+        S::view(self)
+    }
+
     #[must_use]
     pub const fn current_timestamp(&self) -> DateTime<Utc> {
         self.cursor.current_ts()
     }
+
     /// Returns the timestamp of the previous step, or `None` on the first step
     /// of an episode where no previous step exists.
     ///
@@ -309,6 +411,7 @@ impl<'env> MarketView<'env> {
     pub const fn previous_timestamp(&self) -> Option<DateTime<Utc>> {
         self.cursor.previous_ts()
     }
+
     #[must_use]
     pub fn market_ids(&self) -> &'env [MarketId] {
         self.data.market_ids()

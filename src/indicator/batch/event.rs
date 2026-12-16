@@ -24,7 +24,7 @@ pub struct EmaId {
     pub cfg: EmaConfig,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct Ema {
     pub timestamp: DateTime<Utc>,
     pub price: Price,
@@ -66,7 +66,7 @@ pub struct RsiId {
     pub cfg: RsiConfig,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct Rsi {
     pub timestamp: DateTime<Utc>,
     pub price: Price,
@@ -110,7 +110,7 @@ pub struct SmaId {
     pub length: SmaWindow,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct Sma {
     pub timestamp: DateTime<Utc>,
     pub price: Price,
@@ -155,7 +155,7 @@ pub struct OhlcvVwapId {
     pub price_aggregation: AggregatedPrice,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct OhlcvVwap {
     pub timestamp: DateTime<Utc>,
     pub price: Price,
@@ -198,7 +198,7 @@ pub struct TradesVwapId {
     pub parent: TradesId,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct TradesVwap {
     pub timestamp: DateTime<Utc>,
     pub price: Price,
@@ -239,7 +239,7 @@ pub struct OhlcvSessionId {
     pub cfg: SessionCfg,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, PartialOrd)]
 pub struct OhlcvSession {
     pub session: SessionDate,
     pub open_timestamp: DateTime<Utc>,
@@ -281,7 +281,7 @@ pub struct TradesSessionId {
     pub cfg: SessionWindow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, PartialOrd)]
 pub struct TradesSession {
     pub session: SessionDate,
     pub open_timestamp: DateTime<Utc>,
@@ -321,7 +321,7 @@ pub struct AtrId {
     pub cfg: AtrConfig,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct Atr {
     pub timestamp: DateTime<Utc>,
     pub range: PriceDelta,
@@ -354,7 +354,7 @@ pub struct RocId {
 }
 
 /// Represents the Rate of Change (ROC) over a specific lookback window.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, PartialOrd)]
 pub struct Roc {
     /// The point in time when this rate of change was recorded (the end of the
     /// window).
