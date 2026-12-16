@@ -109,6 +109,96 @@ pub type OhlcvSessionView<'env> = View<'env, OhlcvSessionId>;
 pub type AtrView<'env> = View<'env, AtrId>;
 pub type RocView<'env> = View<'env, RocId>;
 
+/// A stream ID that [`MarketView`] can open a typed [`View`] for.
+pub trait ViewableId: StreamId + 'static {
+    /// Returns the view over all streams of this ID type.
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self>;
+}
+
+impl ViewableId for OhlcvId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv()
+    }
+}
+
+impl ViewableId for TradesId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades()
+    }
+}
+
+impl ViewableId for EconomicCalendarId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.economic_calendar()
+    }
+}
+
+impl ViewableId for VolumeProfileId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.volume_profile()
+    }
+}
+
+impl ViewableId for TpoId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.tpo()
+    }
+}
+
+impl ViewableId for EmaId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ema()
+    }
+}
+
+impl ViewableId for SmaId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.sma()
+    }
+}
+
+impl ViewableId for RsiId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.rsi()
+    }
+}
+
+impl ViewableId for TradesVwapId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades_vwap()
+    }
+}
+
+impl ViewableId for OhlcvVwapId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv_vwap()
+    }
+}
+
+impl ViewableId for TradesSessionId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.trades_session()
+    }
+}
+
+impl ViewableId for OhlcvSessionId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.ohlcv_session()
+    }
+}
+
+impl ViewableId for AtrId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.atr()
+    }
+}
+
+impl ViewableId for RocId {
+    fn view<'env>(market_view: &MarketView<'env>) -> View<'env, Self> {
+        market_view.roc()
+    }
+}
+
 impl<'env, S: StreamId> View<'env, S> {
     /// Each stream with the events visible at the current step.
     ///
@@ -292,10 +382,22 @@ impl<'env> MarketView<'env> {
             cursor: self.cursor.roc(),
         }
     }
+
+    /// Returns the view for the stream kind that `S` belongs to.
+    ///
+    /// This is the generic counterpart of the per-kind accessors such as
+    /// [`MarketView::ohlcv`]: `market_view.view::<OhlcvId>()` equals
+    /// `market_view.ohlcv()`.
+    #[must_use]
+    pub fn view<S: ViewableId>(&self) -> View<'env, S> {
+        S::view(self)
+    }
+
     #[must_use]
     pub const fn current_timestamp(&self) -> DateTime<Utc> {
         self.cursor.current_ts()
     }
+
     /// Returns the timestamp of the previous step, or `None` on the first step
     /// of an episode where no previous step exists.
     ///
@@ -309,6 +411,7 @@ impl<'env> MarketView<'env> {
     pub const fn previous_timestamp(&self) -> Option<DateTime<Utc>> {
         self.cursor.previous_ts()
     }
+
     #[must_use]
     pub fn market_ids(&self) -> &'env [MarketId] {
         self.data.market_ids()
@@ -316,11 +419,15 @@ impl<'env> MarketView<'env> {
 
     /// Finds the candle active at the specific timestamp (Search: Newest to
     /// Oldest).
+    ///
+    /// The search stops at the first candle that closes at or before `ts`,
+    /// because no older candle can contain `ts`. A miss therefore only looks at
+    /// the candles newer than `ts` and does not scan the whole history.
     #[must_use]
     pub fn find_candle(&self, id: &OhlcvId, ts: DateTime<Utc>) -> Option<Ohlcv> {
         self.ohlcv()
-            .rev_iter(id)?
-            .find(|e| e.open_timestamp <= ts && ts < e.close_timestamp)
+            .new_events_since(id, Some(ts))?
+            .find(|e| e.open_timestamp <= ts)
             .copied()
     }
 
@@ -982,6 +1089,70 @@ mod test {
         assert!(
             result.is_none(),
             "Should return None when no candle covers the timestamp"
+        );
+    }
+
+    #[test]
+    fn test_find_candle_misses_when_candle_is_not_visible_yet_or_in_a_gap() {
+        // A candle becomes visible when it closes, and the search must stop at
+        // the first candle that ends at or before the timestamp, not scan the
+        // whole history.
+        let id = ohlcv_id(SpotPair::BtcUsdt, Period::Minute(3));
+
+        let events = vec![
+            ohlcv(
+                ts("2025-09-01T00:00:00Z"),
+                ts("2025-09-01T00:03:00Z"),
+                100.0,
+                110.0,
+                90.0,
+                105.0,
+            ),
+            // Gap: nothing covers 00:03 to 00:06.
+            ohlcv(
+                ts("2025-09-01T00:06:00Z"),
+                ts("2025-09-01T00:09:00Z"),
+                105.0,
+                115.0,
+                95.0,
+                110.0,
+            ),
+            ohlcv(
+                ts("2025-09-01T00:09:00Z"),
+                ts("2025-09-01T00:12:00Z"),
+                110.0,
+                120.0,
+                100.0,
+                115.0,
+            ),
+        ];
+
+        let mut view_data = SortedVecMap::new();
+        view_data.insert(id, events.as_slice());
+
+        // One step: the first two candles are visible, the third is not.
+        let fixture = market_view_with_ohlcv(view_data, 1);
+        let market_view = fixture.view();
+
+        assert!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:04:00Z"))
+                .is_none(),
+            "A timestamp in a gap between candles has no candle"
+        );
+        assert!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:10:00Z"))
+                .is_none(),
+            "The candle containing the timestamp is not visible before it closes"
+        );
+        assert_eq!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:01:00Z"))
+                .unwrap()
+                .close,
+            Price(105.0),
+            "An older candle is still found after the early stop"
         );
     }
 

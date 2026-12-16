@@ -930,6 +930,23 @@ pub enum EconomicEventImpact {
     High = 3,
 }
 
+impl EconomicEventImpact {
+    #[must_use]
+    pub const fn is_low(self) -> bool {
+        matches!(self, Self::Low)
+    }
+
+    #[must_use]
+    pub const fn is_medium(self) -> bool {
+        matches!(self, Self::Medium)
+    }
+
+    #[must_use]
+    pub const fn is_high(self) -> bool {
+        matches!(self, Self::High)
+    }
+}
+
 impl From<&EconomicEventImpact> for RpcEconomicImportance {
     fn from(value: &EconomicEventImpact) -> Self {
         match value {
