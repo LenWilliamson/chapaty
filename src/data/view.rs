@@ -419,11 +419,15 @@ impl<'env> MarketView<'env> {
 
     /// Finds the candle active at the specific timestamp (Search: Newest to
     /// Oldest).
+    ///
+    /// The search stops at the first candle that closes at or before `ts`,
+    /// because no older candle can contain `ts`. A miss therefore only looks at
+    /// the candles newer than `ts` and does not scan the whole history.
     #[must_use]
     pub fn find_candle(&self, id: &OhlcvId, ts: DateTime<Utc>) -> Option<Ohlcv> {
         self.ohlcv()
-            .rev_iter(id)?
-            .find(|e| e.open_timestamp <= ts && ts < e.close_timestamp)
+            .new_events_since(id, Some(ts))?
+            .find(|e| e.open_timestamp <= ts)
             .copied()
     }
 
@@ -1085,6 +1089,70 @@ mod test {
         assert!(
             result.is_none(),
             "Should return None when no candle covers the timestamp"
+        );
+    }
+
+    #[test]
+    fn test_find_candle_misses_when_candle_is_not_visible_yet_or_in_a_gap() {
+        // A candle becomes visible when it closes, and the search must stop at
+        // the first candle that ends at or before the timestamp, not scan the
+        // whole history.
+        let id = ohlcv_id(SpotPair::BtcUsdt, Period::Minute(3));
+
+        let events = vec![
+            ohlcv(
+                ts("2025-09-01T00:00:00Z"),
+                ts("2025-09-01T00:03:00Z"),
+                100.0,
+                110.0,
+                90.0,
+                105.0,
+            ),
+            // Gap: nothing covers 00:03 to 00:06.
+            ohlcv(
+                ts("2025-09-01T00:06:00Z"),
+                ts("2025-09-01T00:09:00Z"),
+                105.0,
+                115.0,
+                95.0,
+                110.0,
+            ),
+            ohlcv(
+                ts("2025-09-01T00:09:00Z"),
+                ts("2025-09-01T00:12:00Z"),
+                110.0,
+                120.0,
+                100.0,
+                115.0,
+            ),
+        ];
+
+        let mut view_data = SortedVecMap::new();
+        view_data.insert(id, events.as_slice());
+
+        // One step: the first two candles are visible, the third is not.
+        let fixture = market_view_with_ohlcv(view_data, 1);
+        let market_view = fixture.view();
+
+        assert!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:04:00Z"))
+                .is_none(),
+            "A timestamp in a gap between candles has no candle"
+        );
+        assert!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:10:00Z"))
+                .is_none(),
+            "The candle containing the timestamp is not visible before it closes"
+        );
+        assert_eq!(
+            market_view
+                .find_candle(&id, ts("2025-09-01T00:01:00Z"))
+                .unwrap()
+                .close,
+            Price(105.0),
+            "An older candle is still found after the early stop"
         );
     }
 
