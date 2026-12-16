@@ -11,7 +11,7 @@ use crate::{
 ///
 /// Call [`update`](Self::update) on every step and [`reset`](Self::reset) from
 /// the agent's `reset()`.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct EventTracker<V, Pred>
 where
     V: ViewableId,

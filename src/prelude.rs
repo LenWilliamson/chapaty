@@ -19,6 +19,7 @@ pub use crate::data::domain::*;
 
 // 4. Events & Views
 pub use crate::data::event::*;
+pub use crate::data::tracker::*;
 pub use crate::data::view::*;
 
 // 5. Data Configurations & Filters
