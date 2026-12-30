@@ -62,7 +62,7 @@ impl RingState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RingBuffer<T> {
     capacity: usize,
-    buffer: SmallVec<[T; 16]>,
+    buffer: SmallVec<T, 16>,
     state: RingState,
 }
 
@@ -125,12 +125,12 @@ impl<T> RingBuffer<T> {
     /// buffer.push(3); // overwrites; length stays at capacity
     /// assert_eq!(buffer.len(), 2);
     /// ```
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.buffer.len()
     }
 
     /// Returns `true` if the buffer contains no elements.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.buffer.is_empty()
     }
 
@@ -264,7 +264,7 @@ impl<'a, T> IntoIterator for &'a RingBuffer<T> {
 
 impl<T> IntoIterator for RingBuffer<T> {
     type Item = T;
-    type IntoIter = smallvec::IntoIter<[T; 16]>;
+    type IntoIter = smallvec::IntoIter<T, 16>;
 
     /// Consumes the buffer and iterates over the stored elements by value, in
     /// storage order.

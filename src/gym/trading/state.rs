@@ -872,7 +872,7 @@ impl States {
         let markets = self
             .markets()
             .copied()
-            .collect::<SmallVec<[MarketId; ACTIONS_INLINE_MARKETS]>>();
+            .collect::<SmallVec<MarketId, ACTIONS_INLINE_MARKETS>>();
         for market_id in markets {
             self.update_live_trades_scan(market_id, ctx, |result| on_update(market_id, result))?;
         }

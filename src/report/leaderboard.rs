@@ -206,7 +206,7 @@ impl<T> AgentLeaderboard<T> {
         }
 
         let mut is_global_winner = false;
-        let mut potentially_evicted = SmallVec::<[u64; METRIC_COUNT]>::new();
+        let mut potentially_evicted = SmallVec::<u64, METRIC_COUNT>::new();
 
         for entry in new_entries {
             match self.process_entry(entry) {

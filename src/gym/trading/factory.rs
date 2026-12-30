@@ -1316,12 +1316,12 @@ fn extract_tpo(df: &DataFrame, cfg: &ProfileAggregation) -> ChapatyResult<Box<[T
                     poc: stats.poc,
                     value_area_high: stats.value_area_high,
                     value_area_low: stats.value_area_low,
-                    bins: current_bins.into_boxed_slice(),
+                    bins: std::mem::take(&mut current_bins).into_boxed_slice(),
                 });
             }
             current_window_start = Some(ts_open_val);
             current_window_end = Some(ts_val);
-            current_bins = Vec::new();
+            current_bins.clear();
         }
 
         let count_val = count.ok_or_else(|| DataError::DataFrame("Missing TPO Count".into()))?;
@@ -1459,12 +1459,12 @@ fn extract_vp(df: &DataFrame, cfg: &ProfileAggregation) -> ChapatyResult<Box<[Vo
                     poc: stats.poc,
                     value_area_high: stats.value_area_high,
                     value_area_low: stats.value_area_low,
-                    bins: current_bins.into_boxed_slice(),
+                    bins: std::mem::take(&mut current_bins).into_boxed_slice(),
                 });
             }
             current_window_start = Some(ts_open_val);
             current_window_end = Some(ts_val);
-            current_bins = Vec::new();
+            current_bins.clear();
         }
 
         current_bins.push(VolumeProfileBin {

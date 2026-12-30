@@ -75,7 +75,7 @@ use smallvec::SmallVec;
 /// ```
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct SortedVecMap<K, V, const N: usize = 8> {
-    inner: SmallVec<[(K, V); N]>,
+    inner: SmallVec<(K, V), N>,
 }
 
 impl<K: Ord, V> SortedVecMap<K, V> {
@@ -132,7 +132,7 @@ impl<K: Ord, V, const N: usize> SortedVecMap<K, V, N> {
     #[must_use]
     pub const fn new_inline() -> Self {
         Self {
-            inner: SmallVec::new_const(),
+            inner: SmallVec::new(),
         }
     }
 
@@ -167,7 +167,7 @@ impl<K: Ord, V, const N: usize> SortedVecMap<K, V, N> {
     /// map.insert(1, "a");
     /// assert_eq!(map.len(), 1);
     /// ```
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.inner.len()
     }
 
@@ -182,12 +182,12 @@ impl<K: Ord, V, const N: usize> SortedVecMap<K, V, N> {
     /// map.insert(1, "a");
     /// assert!(!map.is_empty());
     /// ```
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
 
     /// Returns the number of elements the map can hold without reallocating.
-    pub fn capacity(&self) -> usize {
+    pub const fn capacity(&self) -> usize {
         self.inner.capacity()
     }
 
@@ -904,7 +904,7 @@ impl<K: Ord, V, const N: usize> Extend<(K, V)> for SortedVecMap<K, V, N> {
 
 impl<K, V, const N: usize> IntoIterator for SortedVecMap<K, V, N> {
     type Item = (K, V);
-    type IntoIter = smallvec::IntoIter<[(K, V); N]>;
+    type IntoIter = smallvec::IntoIter<(K, V), N>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.inner.into_iter()
