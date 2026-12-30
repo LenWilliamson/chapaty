@@ -713,6 +713,16 @@ pub enum FutureRoot {
     EminiSp500,
     #[strum(serialize = "nq")]
     EminiNasdaq100,
+    #[strum(serialize = "cl")]
+    CrudeOil,
+    #[strum(serialize = "gc")]
+    Gold,
+    #[strum(serialize = "si")]
+    Silver,
+    #[strum(serialize = "rty")]
+    EminiRussell2000,
+    #[strum(serialize = "zn")]
+    TreasuryNote10Y,
 }
 
 #[derive(
@@ -1162,15 +1172,26 @@ impl Instrument for FutureRoot {
             Self::JpyUsd => 0.000_000_5,
             Self::Btc => 5.0,
             Self::EminiSp500 | Self::EminiNasdaq100 => 0.25,
+            Self::CrudeOil => 0.01,
+            Self::Gold | Self::EminiRussell2000 => 0.10,
+            Self::Silver => 0.005,
+            // 1/2 of 1/32 of a point.
+            Self::TreasuryNote10Y => 0.015_625,
         }
     }
 
     fn tick_value_usd(&self) -> f64 {
         match self {
             Self::EurUsd | Self::GbpUsd | Self::JpyUsd => 6.25,
-            Self::AudUsd | Self::CadUsd | Self::NzdUsd | Self::EminiNasdaq100 => 5.0,
+            Self::AudUsd
+            | Self::CadUsd
+            | Self::NzdUsd
+            | Self::EminiNasdaq100
+            | Self::EminiRussell2000 => 5.0,
             Self::EminiSp500 => 12.50,
-            Self::Btc => 25.0,
+            Self::Btc | Self::Silver => 25.0,
+            Self::CrudeOil | Self::Gold => 10.0,
+            Self::TreasuryNote10Y => 15.625,
         }
     }
 }
@@ -1584,6 +1605,36 @@ mod tests {
                 ContractYear::Y9,
                 "btcx9",
             ),
+            (
+                FutureRoot::CrudeOil,
+                ContractMonth::February,
+                ContractYear::Y7,
+                "clg7",
+            ),
+            (
+                FutureRoot::Gold,
+                ContractMonth::February,
+                ContractYear::Y7,
+                "gcg7",
+            ),
+            (
+                FutureRoot::Silver,
+                ContractMonth::March,
+                ContractYear::Y7,
+                "sih7",
+            ),
+            (
+                FutureRoot::EminiRussell2000,
+                ContractMonth::March,
+                ContractYear::Y7,
+                "rtyh7",
+            ),
+            (
+                FutureRoot::TreasuryNote10Y,
+                ContractMonth::March,
+                ContractYear::Y7,
+                "znh7",
+            ),
         ];
 
         for (root, month, year, expected) in cases {
@@ -1647,6 +1698,13 @@ mod tests {
             ("6jz5", FutureRoot::JpyUsd),
             ("6nz5", FutureRoot::NzdUsd),
             ("btcz5", FutureRoot::Btc),
+            ("esz5", FutureRoot::EminiSp500),
+            ("nqz5", FutureRoot::EminiNasdaq100),
+            ("clg7", FutureRoot::CrudeOil),
+            ("gcg7", FutureRoot::Gold),
+            ("sih7", FutureRoot::Silver),
+            ("rtyh7", FutureRoot::EminiRussell2000),
+            ("znh7", FutureRoot::TreasuryNote10Y),
         ];
 
         for (input, expected_root) in cases {
@@ -1709,7 +1767,10 @@ mod tests {
 
     #[test]
     fn canonical_strings_parse_back_unchanged() {
-        let canonical = ["btc-usdt", "eth-usdt", "6ez5", "6bh4", "btcx9"];
+        let canonical = [
+            "btc-usdt", "eth-usdt", "6ez5", "6bh4", "btcx9", "clg7", "gcg7", "sih7", "rtyh7",
+            "znh7",
+        ];
 
         for input in canonical {
             let parsed: Symbol = input.parse().unwrap();
@@ -1772,6 +1833,84 @@ mod tests {
 
         assert_eq!(ticks.0, 20);
         assert_f64_eq!(pnl, 500.0);
+    }
+
+    /// The values are the outright contract specs on cmegroup.com.
+    #[test]
+    fn tick_size_and_value_match_the_cme_specs() {
+        // (root, tick size, dollars per tick, dollars per full point)
+        let cases = [
+            (FutureRoot::AudUsd, 0.000_05, 5.0, 100_000.0),
+            (FutureRoot::CadUsd, 0.000_05, 5.0, 100_000.0),
+            (FutureRoot::EurUsd, 0.000_05, 6.25, 125_000.0),
+            (FutureRoot::GbpUsd, 0.000_1, 6.25, 62_500.0),
+            (FutureRoot::JpyUsd, 0.000_000_5, 6.25, 12_500_000.0),
+            (FutureRoot::NzdUsd, 0.000_05, 5.0, 100_000.0),
+            (FutureRoot::Btc, 5.0, 25.0, 5.0),
+            (FutureRoot::EminiSp500, 0.25, 12.5, 50.0),
+            (FutureRoot::EminiNasdaq100, 0.25, 5.0, 20.0),
+            (FutureRoot::CrudeOil, 0.01, 10.0, 1_000.0),
+            (FutureRoot::Gold, 0.10, 10.0, 100.0),
+            (FutureRoot::Silver, 0.005, 25.0, 5_000.0),
+            (FutureRoot::EminiRussell2000, 0.10, 5.0, 50.0),
+            (FutureRoot::TreasuryNote10Y, 0.015_625, 15.625, 1_000.0),
+        ];
+
+        for (root, tick_size, tick_value, point_value) in cases {
+            let symbol = future_sym(root);
+            assert_f64_eq!(symbol.tick_size(), tick_size);
+            assert_f64_eq!(symbol.tick_value_usd(), tick_value);
+
+            // 100 points, because one point is less than a tick of the Bitcoin
+            // future.
+            let ticks = symbol.price_to_ticks(Price(100.0));
+            assert_f64_eq!(symbol.ticks_to_usd(ticks), 100.0 * point_value);
+            assert_f64_eq!(symbol.usd_to_price_dist(100.0 * point_value).0, 100.0);
+        }
+    }
+
+    /// One coin is one unit, so a price move of 1 USDT is worth 1 dollar.
+    #[test]
+    fn spot_price_moves_convert_one_to_one_to_usd() {
+        let cases = [
+            (SpotPair::BtcUsdt, 0.01),
+            (SpotPair::BnbUsdt, 0.01),
+            (SpotPair::EthUsdt, 0.01),
+            (SpotPair::SolUsdt, 0.01),
+            (SpotPair::XrpUsdt, 0.000_1),
+            (SpotPair::TrxUsdt, 0.000_1),
+            (SpotPair::AdaUsdt, 0.000_1),
+            (SpotPair::XlmUsdt, 0.000_1),
+        ];
+
+        for (pair, tick_size) in cases {
+            let symbol = Symbol::Spot(pair);
+            assert_f64_eq!(symbol.tick_size(), tick_size);
+            assert_f64_eq!(symbol.tick_value_usd(), tick_size);
+
+            let ticks = symbol.price_to_ticks(Price(100.0));
+            assert_f64_eq!(symbol.ticks_to_usd(ticks), 100.0);
+            assert_f64_eq!(symbol.usd_to_price_dist(100.0).0, 100.0);
+        }
+    }
+
+    /// The prices are real daily closes of ZNH7. CME writes them in 32nds of a
+    /// point, the data has them as decimals.
+    #[test]
+    fn treasury_note_prices_are_on_the_tick_grid() {
+        let zn = future_sym(FutureRoot::TreasuryNote10Y);
+
+        for close in [112.015_625, 111.812_5, 111.578_125, 105.703_125] {
+            assert_f64_eq!(zn.normalize_price(close), close);
+        }
+
+        // Off the grid: snaps to the nearest tick.
+        assert_f64_eq!(zn.normalize_price(112.02), 112.015_625);
+
+        // 112.015625 to 111.8125 is 13 ticks down.
+        let ticks = zn.price_to_ticks(Price(111.812_5 - 112.015_625));
+        assert_eq!(ticks.0, -13);
+        assert_f64_eq!(zn.ticks_to_usd(ticks), -203.125);
     }
 
     #[test]

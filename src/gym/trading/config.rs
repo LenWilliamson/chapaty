@@ -401,8 +401,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(1),
     /// };
@@ -412,8 +412,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(5),
     /// };
@@ -430,7 +430,7 @@ pub enum EnvPreset {
     /// # Filter Policy
     ///
     /// [`EconomicCalendarPolicy::Unrestricted`] — no day-level filtering. All
-    /// days in `2008..=2026` are eligible for simulation. The economic
+    /// days in `2008..=2027` are eligible for simulation. The economic
     /// calendar serves as contextual data only.
     NinjaTraderCme6e1m5mUsEmpHigh,
 
@@ -456,8 +456,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(1),
     /// };
@@ -499,8 +499,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(1),
     /// };
@@ -510,8 +510,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(5),
     /// };
@@ -535,7 +535,7 @@ pub enum EnvPreset {
     ///
     /// A medium-frequency intraday environment for price-action strategies on
     /// EUR/USD futures, such as fair value gap setups on the 15-minute
-    /// timeframe. All trading days in `2006..=2026` are eligible for
+    /// timeframe. All trading days in `2006..=2027` are eligible for
     /// simulation.
     ///
     /// # Episode Length
@@ -551,8 +551,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(15),
     /// };
@@ -566,7 +566,7 @@ pub enum EnvPreset {
     /// strategies on E-mini S&P 500 futures. The 1-minute OHLCV data carries
     /// the US overnight session range (16:00 to 09:30 New York time, priced
     /// with the `HLC3` aggregation), which is available to the agent as soon
-    /// as the session closes. All trading days in `2006..=2026` are eligible
+    /// as the session closes. All trading days in `2006..=2027` are eligible
     /// for simulation.
     ///
     /// # Episode Length
@@ -582,8 +582,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EminiSp500,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(1),
     /// };
@@ -734,8 +734,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     period: Period::Minute(1),
     /// };
@@ -745,8 +745,8 @@ pub enum EnvPreset {
     ///     exchange: Exchange::Cme,
     ///     symbol: Symbol::Future(FutureContract {
     ///         root: FutureRoot::EurUsd,
-    ///         month: ContractMonth::December,
-    ///         year: ContractYear::Y6,
+    ///         month: ContractMonth::March,
+    ///         year: ContractYear::Y7,
     ///     }),
     ///     aggregation: ProfileAggregation {
     ///         time_frame: Some(Period::Day(1)),
@@ -755,6 +755,33 @@ pub enum EnvPreset {
     /// };
     /// ```
     NinjaTraderCme6e1mTpo1d,
+
+    /// **Gold Daily Futures (`NinjaTrader`, CME GC)**
+    ///
+    /// A daily timeframe environment for trend-following and swing trading
+    /// strategies on gold futures. All trading days in `2006..=2027` are
+    /// eligible for simulation.
+    ///
+    /// # Episode Length
+    ///
+    /// [`EpisodeLength::Infinite`] (Default)
+    ///
+    /// # Available IDs
+    ///
+    /// ```rust
+    /// # use chapaty::prelude::*;
+    /// let ohlcv_id = OhlcvId {
+    ///     broker: DataBroker::NinjaTrader,
+    ///     exchange: Exchange::Cme,
+    ///     symbol: Symbol::Future(FutureContract {
+    ///         root: FutureRoot::Gold,
+    ///         month: ContractMonth::February,
+    ///         year: ContractYear::Y7,
+    ///     }),
+    ///     period: Period::Day(1),
+    /// };
+    /// ```
+    NinjaTraderCmeGc1d,
 }
 
 impl From<EnvPreset> for EnvConfig {
@@ -778,7 +805,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -805,7 +832,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -825,7 +852,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -844,7 +871,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -863,7 +890,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -882,7 +909,7 @@ impl From<EnvPreset> for EnvConfig {
                     exchange: Some(Exchange::Binance),
                     indicators: Vec::new(),
                 };
-                let allowed_years = (2017..=2026).collect::<BTreeSet<_>>();
+                let allowed_years = (2017..=2027).collect::<BTreeSet<_>>();
                 let filter = FilterConfig {
                     allowed_years: Some(allowed_years),
                     ..FilterConfig::default()
@@ -902,7 +929,7 @@ impl From<EnvPreset> for EnvConfig {
                     indicators: Vec::new(),
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -928,7 +955,7 @@ impl From<EnvPreset> for EnvConfig {
                     indicators: Vec::new(),
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -955,7 +982,7 @@ impl From<EnvPreset> for EnvConfig {
                     indicators: Vec::new(),
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -969,8 +996,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(1),
@@ -981,8 +1008,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(5),
@@ -998,7 +1025,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2008..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2008..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1014,8 +1041,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(1),
@@ -1031,7 +1058,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2008..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2008..=2027).collect::<BTreeSet<_>>()),
                     economic_news_policy: Some(EconomicCalendarPolicy::OnlyWithEvents),
                     ..FilterConfig::default()
                 };
@@ -1047,8 +1074,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(1),
@@ -1059,8 +1086,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(5),
@@ -1076,7 +1103,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2008..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2008..=2027).collect::<BTreeSet<_>>()),
                     economic_news_policy: Some(EconomicCalendarPolicy::OnlyWithEvents),
                     ..FilterConfig::default()
                 };
@@ -1093,8 +1120,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(15),
@@ -1102,7 +1129,7 @@ impl From<EnvPreset> for EnvConfig {
                     indicators: vec![],
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2006..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2006..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1120,8 +1147,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EminiSp500,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(1),
@@ -1129,7 +1156,7 @@ impl From<EnvPreset> for EnvConfig {
                     indicators: vec![BatchOhlcvIndicator::OvernightRange(session)],
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2006..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2006..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1151,7 +1178,7 @@ impl From<EnvPreset> for EnvConfig {
                     ],
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1188,7 +1215,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1227,7 +1254,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2017..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2017..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1242,8 +1269,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     period: Period::Minute(1),
@@ -1254,8 +1281,8 @@ impl From<EnvPreset> for EnvConfig {
                     broker: DataBroker::NinjaTrader,
                     symbol: Symbol::Future(FutureContract {
                         root: FutureRoot::EurUsd,
-                        month: ContractMonth::December,
-                        year: ContractYear::Y6,
+                        month: ContractMonth::March,
+                        year: ContractYear::Y7,
                     }),
                     exchange: Some(Exchange::Cme),
                     aggregation: Some(ProfileAggregation {
@@ -1265,7 +1292,7 @@ impl From<EnvPreset> for EnvConfig {
                     batch_size: 1000,
                 };
                 let filter = FilterConfig {
-                    allowed_years: Some((2006..=2026).collect::<BTreeSet<_>>()),
+                    allowed_years: Some((2006..=2027).collect::<BTreeSet<_>>()),
                     ..FilterConfig::default()
                 };
                 Self::default()
@@ -1273,6 +1300,29 @@ impl From<EnvPreset> for EnvConfig {
                     .add_tpo_future(source, tpo)
                     .with_episode_length(EpisodeLength::Day)
                     .with_filter_config(filter)
+            }
+            EnvPreset::NinjaTraderCmeGc1d => {
+                let ohlcv = OhlcvFutureQuery {
+                    broker: DataBroker::NinjaTrader,
+                    symbol: Symbol::Future(FutureContract {
+                        root: FutureRoot::Gold,
+                        month: ContractMonth::February,
+                        year: ContractYear::Y7,
+                    }),
+                    exchange: Some(Exchange::Cme),
+                    period: Period::Day(1),
+                    batch_size: 1000,
+                    indicators: vec![],
+                };
+                let filter = FilterConfig {
+                    allowed_years: Some((2006..=2027).collect::<BTreeSet<_>>()),
+                    ..FilterConfig::default()
+                };
+                Self::default()
+                    .add_ohlcv_future(source, ohlcv)
+                    .with_episode_length(EpisodeLength::Infinite)
+                    .with_filter_config(filter)
+                    .with_trade_hint(1)
             }
         }
     }
