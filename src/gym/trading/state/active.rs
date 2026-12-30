@@ -344,12 +344,9 @@ mod tests {
             event::{MarketId, Ohlcv, OhlcvId},
             view::MarketView,
         },
-        gym::{
-            AgentIdentifier,
-            trading::{
-                config::{EnvConfig, ExecutionBias},
-                types::TradeKind,
-            },
+        gym::trading::{
+            config::{EnvConfig, ExecutionBias},
+            types::{AgentIdentifier, TradeKind},
         },
         sim::{
             cursor_group::CursorGroup,
@@ -450,7 +447,7 @@ mod tests {
         Trade::<Active>::new(
             OpenCmd {
                 trade_id: TradeId(1),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: sl.map(Price),
@@ -470,7 +467,7 @@ mod tests {
         Trade::<Active>::new(
             OpenCmd {
                 trade_id: TradeId(2),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Short,
                 quantity: Quantity(1.0),
                 stop_loss: sl.map(Price),
@@ -784,7 +781,7 @@ mod tests {
         let trade = Trade::<Active>::new(
             OpenCmd {
                 trade_id: TradeId(10),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: Some(Price(1.095_567)),   // Off-grid
@@ -983,7 +980,7 @@ mod tests {
         let trade = Trade::<Active>::new(
             OpenCmd {
                 trade_id: TradeId(0),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: Some(Price(1.09000)),

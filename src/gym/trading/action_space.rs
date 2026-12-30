@@ -6,13 +6,10 @@ use crate::{
         view::MarketView,
     },
     error::{ChapatyResult, SystemError},
-    gym::{
-        AgentIdentifier,
-        trading::{
-            action::{Action, Actions, MarketCloseCmd, ModifyCmd, OpenCmd},
-            state::{State, States},
-            types::TradeKind,
-        },
+    gym::trading::{
+        action::{Action, Actions, MarketCloseCmd, ModifyCmd, OpenCmd},
+        state::{State, States},
+        types::{AgentIdentifier, TradeKind},
     },
 };
 
@@ -52,7 +49,7 @@ impl<'env> ActionSpace<'env> {
                         action_list.push((
                             *market_id,
                             Action::MarketClose(MarketCloseCmd {
-                                agent_id: AgentIdentifier::Random,
+                                agent_id: AgentIdentifier::random_agent(),
                                 trade_id: state.trade_id(),
                                 quantity: Some(state.quantity()),
                             }),
@@ -98,7 +95,7 @@ impl<'env> ActionSpace<'env> {
                         action_list.push((
                             *market_id,
                             Action::Modify(ModifyCmd {
-                                agent_id: AgentIdentifier::Random,
+                                agent_id: AgentIdentifier::random_agent(),
                                 trade_id: state.trade_id(),
                                 new_entry_price: None,
                                 new_stop_loss: Some(Price(
@@ -153,7 +150,7 @@ impl<'env> ActionSpace<'env> {
                         action_list.push((
                             *market_id,
                             Action::Open(OpenCmd {
-                                agent_id: AgentIdentifier::Random,
+                                agent_id: AgentIdentifier::random_agent(),
                                 trade_id: new_uid,
                                 trade_kind: side,
                                 quantity,
@@ -234,7 +231,7 @@ mod tests {
         qty: f64,
     ) {
         let cmd = OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(uid),
             trade_kind: TradeKind::Long,
             quantity: Quantity(qty),

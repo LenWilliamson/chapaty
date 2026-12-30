@@ -1,9 +1,6 @@
 use crate::{
     error::ChapatyResult,
-    gym::{
-        AgentIdentifier, AgentName,
-        trading::{action::Actions, observation::Observation},
-    },
+    gym::trading::{action::Actions, observation::Observation, types::AgentIdentifier},
 };
 
 pub trait Agent {
@@ -16,14 +13,7 @@ pub trait Agent {
 
     /// Optional agent name for logging/debugging.
     fn identifier(&self) -> AgentIdentifier {
-        #[expect(
-            clippy::expect_used,
-            reason = "the literal is a valid agent name, which `default_identifier_is_a_valid_agent_name` pins"
-        )]
-        AgentIdentifier::Custom(
-            AgentName::new("UnnamedAgent: override Agent::identifier()")
-                .expect("the default agent name is valid"),
-        )
+        AgentIdentifier::default()
     }
 
     /// Reset internal state at the end of an episode. Default is no-op.

@@ -7,7 +7,7 @@ use crate::{
         event::MarketId,
     },
     error::{AgentError, ChapatyResult},
-    gym::{AgentIdentifier, trading::types::TradeKind},
+    gym::trading::types::{AgentIdentifier, TradeKind},
     sorted_vec_map::SortedVecMap,
 };
 
@@ -402,7 +402,7 @@ mod tests {
             actions.add(
                 market_id,
                 Action::Cancel(CancelCmd {
-                    agent_id: AgentIdentifier::Random,
+                    agent_id: AgentIdentifier::default(),
                     trade_id: TradeId(1),
                 }),
             );

@@ -9,9 +9,9 @@ pub use crate::transport::source::*;
 
 // 2. The Core "Loop", Agents & States
 pub use crate::data::episode::*;
-// Pulls in Reward, EnvStatus, StepOutcome, GridAxis, AgentIdentifier, etc.
+// Pulls in Reward, EnvStatus, StepOutcome, GridAxis, etc.
 pub use crate::gym::*;
-// Pulls in Env, Actions, Observation, Agent, load, make, etc.
+// Pulls in Env, Actions, Observation, Agent, AgentIdentifier, load, make, etc.
 pub use crate::gym::trading::*;
 
 // 3. Financial Domain Types (Primitives & Classifications)

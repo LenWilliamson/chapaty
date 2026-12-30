@@ -1,10 +1,12 @@
+use std::{str::FromStr, sync::Arc};
+
 use polars::prelude::PlSmallStr;
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumCount, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
     data::domain::{Instrument, Price, Quantity, Symbol},
-    error::{AgentError, ChapatyResult},
+    error::{AgentError, ChapatyError, ChapatyResult},
 };
 
 #[derive(
@@ -284,6 +286,104 @@ impl StateKind {
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         self.into()
+    }
+}
+
+/// Identifies an agent in trades, commands and reports.
+///
+/// An identifier is not empty and has at most [`AgentIdentifier::MAX_LEN`]
+/// characters. Give each agent of a run its own identifier: the type does not
+/// enforce uniqueness, and agents that share one cannot be told apart.
+///
+/// # Examples
+///
+/// ```
+/// # use chapaty::prelude::*;
+/// let id = AgentIdentifier::new("SMA Crossover")?;
+/// assert_eq!(id.to_string(), "SMA Crossover");
+/// # Ok::<(), ChapatyError>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AgentIdentifier {
+    inner: Arc<str>,
+}
+
+impl AgentIdentifier {
+    /// The most characters an identifier can have.
+    pub const MAX_LEN: usize = 64;
+
+    /// Creates an agent identifier.
+    ///
+    /// # Errors
+    /// Returns an error when `name` is empty or has more than
+    /// [`AgentIdentifier::MAX_LEN`] characters.
+    pub fn new(name: impl AsRef<str>) -> ChapatyResult<Self> {
+        let name = name.as_ref();
+        let len = name.chars().count();
+
+        if len == 0 {
+            return Err(
+                AgentError::InvalidInput("agent identifier must not be empty".to_string()).into(),
+            );
+        }
+        if len > Self::MAX_LEN {
+            return Err(AgentError::InvalidInput(format!(
+                "agent identifier must have at most {} characters, got {len}",
+                Self::MAX_LEN
+            ))
+            .into());
+        }
+
+        Ok(Self {
+            inner: Arc::from(name),
+        })
+    }
+
+    /// The identifier of the randomly sampled actions of an
+    /// [`ActionSpace`](crate::gym::trading::action_space::ActionSpace).
+    pub(crate) fn random_agent() -> Self {
+        Self {
+            inner: Arc::from("RANDOM"),
+        }
+    }
+}
+
+impl Default for AgentIdentifier {
+    /// The identifier of an agent that does not override
+    /// [`Agent::identifier`](crate::gym::trading::agent::Agent::identifier).
+    fn default() -> Self {
+        Self {
+            inner: Arc::from("UnnamedAgent: override Agent::identifier()"),
+        }
+    }
+}
+
+impl std::fmt::Display for AgentIdentifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.inner)
+    }
+}
+
+impl FromStr for AgentIdentifier {
+    type Err = ChapatyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+
+impl TryFrom<String> for AgentIdentifier {
+    type Error = ChapatyError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(name)
+    }
+}
+
+impl From<AgentIdentifier> for String {
+    fn from(id: AgentIdentifier) -> Self {
+        id.inner.to_string()
     }
 }
 
@@ -601,5 +701,54 @@ mod tests {
         // 3. Infinity
         let rrr_inf = RiskRewardRatio::new(100.0, 0.0);
         assert_eq!(rrr_inf.to_string(), "inf:1");
+    }
+
+    // ========================================================================
+    // AgentIdentifier
+    // ========================================================================
+
+    #[test]
+    fn agent_identifier_rejects_empty_and_too_long_names() {
+        assert!(AgentIdentifier::new("").is_err());
+        assert!(AgentIdentifier::new("a".repeat(AgentIdentifier::MAX_LEN)).is_ok());
+        assert!(AgentIdentifier::new("a".repeat(AgentIdentifier::MAX_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn agent_identifier_limit_counts_characters_not_bytes() {
+        // Each "ä" is two bytes, so this is 64 characters but 128 bytes.
+        assert!(AgentIdentifier::new("ä".repeat(AgentIdentifier::MAX_LEN)).is_ok());
+    }
+
+    #[test]
+    fn agent_identifier_parses_what_it_displays() -> ChapatyResult<()> {
+        let id = AgentIdentifier::new("NewsCounter")?;
+        assert_eq!(id.to_string(), "NewsCounter");
+        assert_eq!(id.to_string().parse::<AgentIdentifier>()?, id);
+        assert!("".parse::<AgentIdentifier>().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn deserializing_an_agent_identifier_enforces_the_limit() -> ChapatyResult<()> {
+        let id = AgentIdentifier::new("NewsCounter")?;
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, r#""NewsCounter""#);
+        assert_eq!(serde_json::from_str::<AgentIdentifier>(&json).unwrap(), id);
+
+        let too_long = format!(r#""{}""#, "a".repeat(AgentIdentifier::MAX_LEN + 1));
+        assert!(serde_json::from_str::<AgentIdentifier>(&too_long).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn built_in_agent_identifiers_are_valid_and_distinct() -> ChapatyResult<()> {
+        // Both are built without the validation of `new`.
+        let unnamed = AgentIdentifier::default();
+        let random = AgentIdentifier::random_agent();
+        assert_eq!(AgentIdentifier::new(unnamed.to_string())?, unnamed);
+        assert_eq!(AgentIdentifier::new(random.to_string())?, random);
+        assert_ne!(unnamed, random);
+        Ok(())
     }
 }

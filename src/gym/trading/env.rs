@@ -633,15 +633,12 @@ mod test {
             episode::{EpisodeBuilder, EpisodeLength},
             event::{Ohlcv, OhlcvId},
         },
-        gym::{
-            AgentIdentifier,
-            trading::{
-                TradeKind,
-                action::{Action, OpenCmd},
-                config::EnvConfig,
-                ledger::LedgerCapacityHint,
-                types::StateKind,
-            },
+        gym::trading::{
+            TradeKind,
+            action::{Action, OpenCmd},
+            config::EnvConfig,
+            ledger::LedgerCapacityHint,
+            types::{AgentIdentifier, StateKind},
         },
         report::journal::JournalCol,
         sim::data::{SimulationDataBuilder, Streams},
@@ -713,7 +710,7 @@ mod test {
         open.add(
             id.into(),
             Action::Open(OpenCmd {
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_id: TradeId(1),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),

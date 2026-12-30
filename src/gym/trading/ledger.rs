@@ -18,12 +18,12 @@ use crate::{
     },
     error::{ChapatyError, ChapatyResult, DataError, SystemError},
     gym::{
-        AgentIdentifier, Reward,
+        Reward,
         trading::{
             action::{Action, Command},
             context::{ActionCtx, ActionSummary, UpdateCtx},
             state::{State, States},
-            types::{RiskRewardRatio, StateKind, TerminationReason, TradeKind},
+            types::{AgentIdentifier, RiskRewardRatio, StateKind, TerminationReason, TradeKind},
         },
     },
     report::{equity_curve::EquityCurveCol, journal::JournalCol},
@@ -952,7 +952,7 @@ mod test {
             episode_id: EpisodeId(episode),
             trade_id: TradeId(trade_id),
             trade_state,
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             data_broker: DataBroker::Binance,
             exchange: Exchange::Binance,
             symbol: Symbol::Spot(SpotPair::BtcUsdt),
@@ -1124,7 +1124,7 @@ mod test {
             episode_id: EpisodeId(0),
             trade_id: TradeId(10),
             trade_state: StateKind::Active,
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             data_broker: DataBroker::Binance,
             exchange: Exchange::Binance,
             symbol: Symbol::Spot(SpotPair::EthUsdt),
@@ -1201,7 +1201,7 @@ mod test {
             episode_id: EpisodeId(1),
             trade_id: TradeId(30),
             trade_state: StateKind::Pending,
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             data_broker: DataBroker::Binance,
             exchange: Exchange::Binance,
             symbol: Symbol::Spot(SpotPair::BtcUsdt),
@@ -1265,7 +1265,7 @@ mod test {
             episode_id: EpisodeId(0),
             trade_id: TradeId(40),
             trade_state: StateKind::Canceled,
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             data_broker: DataBroker::Binance,
             exchange: Exchange::Binance,
             symbol: Symbol::Spot(SpotPair::BtcUsdt),
@@ -1694,7 +1694,7 @@ mod test {
         //    data (still exercises the rejection path at state level)
 
         let invalid_open = Action::Open(OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(1),
             trade_kind: TradeKind::Long,
             quantity: Quantity(0.0), // <-- Invalid: will fail validate()
@@ -1704,7 +1704,7 @@ mod test {
         });
 
         let valid_open = Action::Open(OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(2),
             trade_kind: TradeKind::Long,
             quantity: Quantity(1.0),           // <-- Valid quantity
@@ -2112,12 +2112,12 @@ mod test {
     #[test]
     fn test_journal_soa_agent_ids() {
         let mut soa = JournalSoA::default();
-        soa.agent_id.push(AgentIdentifier::Random);
+        soa.agent_id.push(AgentIdentifier::default());
 
         let result = soa.agent_ids();
 
         assert_eq!(result.len(), 1);
-        // AgentIdentifier::Random should have some string representation
+        // The identifier should have some string representation
         assert_ne!(result[0], "");
     }
 

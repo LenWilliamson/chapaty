@@ -175,12 +175,9 @@ mod test {
             event::{MarketId, Ohlcv, OhlcvId},
             view::MarketView,
         },
-        gym::{
-            AgentIdentifier, AgentName,
-            trading::{
-                config::{EnvConfig, ExecutionBias},
-                types::{TerminationReason, TradeKind},
-            },
+        gym::trading::{
+            config::{EnvConfig, ExecutionBias},
+            types::{AgentIdentifier, TerminationReason, TradeKind},
         },
         sim::{
             cursor_group::CursorGroup,
@@ -280,7 +277,7 @@ mod test {
         Trade::<Pending>::new(
             OpenCmd {
                 trade_id: TradeId(100),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: sl.map(Price),
@@ -299,7 +296,7 @@ mod test {
         Trade::<Pending>::new(
             OpenCmd {
                 trade_id: TradeId(101),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Short,
                 quantity: Quantity(1.0),
                 stop_loss: sl.map(Price),
@@ -706,7 +703,7 @@ mod test {
         let trade = create_long_pending(1.09000, None, None);
 
         let cmd = CancelCmd {
-            agent_id: AgentIdentifier::Custom(AgentName::new("Different").unwrap()),
+            agent_id: AgentIdentifier::new("Different").unwrap(),
             trade_id: trade.uid,
         };
 
@@ -726,7 +723,7 @@ mod test {
         let trade = Trade::<Pending>::new(
             OpenCmd {
                 trade_id: TradeId(200),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: Some(Price(1.085_567)),
@@ -907,7 +904,7 @@ mod test {
         let trade = Trade::<Pending>::new(
             OpenCmd {
                 trade_id: TradeId(0),
-                agent_id: AgentIdentifier::Random,
+                agent_id: AgentIdentifier::default(),
                 trade_kind: TradeKind::Long,
                 quantity: Quantity(1.0),
                 stop_loss: Some(Price(1.09000)),

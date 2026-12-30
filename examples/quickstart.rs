@@ -31,9 +31,7 @@ impl Default for NoOpAgent {
     #[expect(clippy::expect_used, reason = "the literal is a valid agent name")]
     fn default() -> Self {
         Self {
-            agent_id: AgentIdentifier::Custom(
-                AgentName::new("NoOpAgent").expect("the literal is a valid agent name"),
-            ),
+            agent_id: AgentIdentifier::new("NoOpAgent").expect("the literal is a valid agent name"),
         }
     }
 }

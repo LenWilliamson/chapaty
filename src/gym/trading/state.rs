@@ -13,12 +13,12 @@ use crate::{
     },
     error::{AgentError, ChapatyError, ChapatyResult, DataError, SystemError},
     gym::{
-        AgentIdentifier, Reward,
+        Reward,
         trading::{
             action::{ACTIONS_INLINE_MARKETS, CancelCmd, MarketCloseCmd, ModifyCmd, OpenCmd},
             context::UpdateCtx,
             state::active::CloseOutcome,
-            types::{RiskRewardRatio, StateKind, TerminationReason, TradeKind},
+            types::{AgentIdentifier, RiskRewardRatio, StateKind, TerminationReason, TradeKind},
         },
     },
     sorted_vec_map::SortedVecMap,
@@ -1407,10 +1407,7 @@ mod tests {
             episode::Episode,
             event::{Ohlcv, OhlcvId},
         },
-        gym::{
-            AgentName,
-            trading::{ExecutionBias, config::EnvConfig},
-        },
+        gym::trading::{ExecutionBias, config::EnvConfig},
         sim::{
             cursor_group::CursorGroup,
             data::{SimulationData, SimulationDataBuilder, Streams},
@@ -1472,7 +1469,7 @@ mod tests {
     }
 
     fn mock_pending_trade(uid: i64) -> State {
-        mock_pending_trade_for(&AgentIdentifier::Random, uid)
+        mock_pending_trade_for(&AgentIdentifier::default(), uid)
     }
 
     fn mock_pending_trade_for(agent: &AgentIdentifier, uid: i64) -> State {
@@ -1493,7 +1490,7 @@ mod tests {
     fn mock_canceled_trade(uid: i64) -> State {
         State::Canceled(Trade {
             uid: TradeId(uid),
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             kind: TradeKind::Long,
             quantity: Quantity(1.0),
             stop_loss: None,
@@ -1509,7 +1506,7 @@ mod tests {
     /// Creates an Active trade.
     /// Backdates timestamp to ensure the update logic processes the new candle.
     fn mock_active_trade(uid: i64, qty: f64) -> State {
-        mock_active_trade_for(&AgentIdentifier::Random, uid, qty)
+        mock_active_trade_for(&AgentIdentifier::default(), uid, qty)
     }
 
     fn mock_active_trade_for(agent: &AgentIdentifier, uid: i64, qty: f64) -> State {
@@ -2083,7 +2080,7 @@ mod tests {
 
         // First open with UID 42 (limit order to avoid price lookup)
         let cmd1 = OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(42),
             trade_kind: TradeKind::Long,
             quantity: Quantity(1.0),
@@ -2106,7 +2103,7 @@ mod tests {
 
         // Second open with SAME UID 42 - should FAIL
         let cmd2 = OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(42), // Duplicate!
             trade_kind: TradeKind::Long,
             quantity: Quantity(2.0),
@@ -2137,7 +2134,7 @@ mod tests {
 
         // Limit Order (has entry_price) -> should go to Pending
         let limit_cmd = OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(1),
             trade_kind: TradeKind::Long,
             quantity: Quantity(1.0),
@@ -2170,7 +2167,7 @@ mod tests {
 
         // Case 1: Modify existing Pending trade - should succeed
         let modify_cmd = ModifyCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(10),
             new_entry_price: Some(Price(105.0)), // Pending can modify entry
             new_stop_loss: None,
@@ -2186,7 +2183,7 @@ mod tests {
 
         // Case 2: Modify non-existent trade - should fail
         let bad_cmd = ModifyCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(99999), // Does not exist
             new_entry_price: None,
             new_stop_loss: Some(Price(50.0)),
@@ -2209,7 +2206,7 @@ mod tests {
         }
 
         let archived_cmd = ModifyCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(10), // Now archived
             new_entry_price: None,
             new_stop_loss: Some(Price(50.0)),
@@ -2240,7 +2237,7 @@ mod tests {
 
         // Cancel trade 20
         let cancel_cmd = CancelCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(20),
         };
 
@@ -2287,7 +2284,7 @@ mod tests {
 
         // Market Order (No entry_price)
         let cmd = OpenCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(1),
             trade_kind: TradeKind::Long,
             quantity: Quantity(1.0),
@@ -2347,7 +2344,7 @@ mod tests {
 
         // 2. Command: Close at Market
         let cmd = MarketCloseCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(10),
             quantity: None, // Full close
         };
@@ -2398,7 +2395,7 @@ mod tests {
 
         // 2. Command: Close 0.5 Units (Partial)
         let cmd = MarketCloseCmd {
-            agent_id: AgentIdentifier::Random,
+            agent_id: AgentIdentifier::default(),
             trade_id: TradeId(10),
             quantity: Some(Quantity(0.5)), // Explicit Partial Close
         };
@@ -2591,7 +2588,7 @@ mod tests {
     }
 
     fn named_agent(name: &str) -> AgentIdentifier {
-        AgentIdentifier::Custom(AgentName::new(name).unwrap())
+        AgentIdentifier::new(name).unwrap()
     }
 
     /// BTC and ETH with:
