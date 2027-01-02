@@ -707,8 +707,6 @@ pub enum FutureRoot {
     JpyUsd,
     #[strum(serialize = "6n")]
     NzdUsd,
-    #[strum(serialize = "btc")]
-    Btc,
     #[strum(serialize = "es")]
     EminiSp500,
     #[strum(serialize = "nq")]
@@ -805,7 +803,7 @@ impl FromStr for FutureContract {
             // 2-character root (e.g., "6e")
             (&s[..2], &s[2..])
         } else if s.len() >= 4 && FutureRoot::from_str(&s[..3]).is_ok() {
-            // 3-character root (e.g., "btc")
+            // 3-character root (e.g., "rty")
             (&s[..3], &s[3..])
         } else {
             return Err(DataError::InvalidSymbol(format!("Invalid future root in: {s}")).into());
@@ -1170,7 +1168,6 @@ impl Instrument for FutureRoot {
             Self::AudUsd | Self::CadUsd | Self::EurUsd | Self::NzdUsd => 0.00005,
             Self::GbpUsd => 0.0001,
             Self::JpyUsd => 0.000_000_5,
-            Self::Btc => 5.0,
             Self::EminiSp500 | Self::EminiNasdaq100 => 0.25,
             Self::CrudeOil => 0.01,
             Self::Gold | Self::EminiRussell2000 => 0.10,
@@ -1189,7 +1186,7 @@ impl Instrument for FutureRoot {
             | Self::EminiNasdaq100
             | Self::EminiRussell2000 => 5.0,
             Self::EminiSp500 => 12.50,
-            Self::Btc | Self::Silver => 25.0,
+            Self::Silver => 25.0,
             Self::CrudeOil | Self::Gold => 10.0,
             Self::TreasuryNote10Y => 15.625,
         }
@@ -1600,12 +1597,6 @@ mod tests {
                 "6nn0",
             ),
             (
-                FutureRoot::Btc,
-                ContractMonth::November,
-                ContractYear::Y9,
-                "btcx9",
-            ),
-            (
                 FutureRoot::CrudeOil,
                 ContractMonth::February,
                 ContractYear::Y7,
@@ -1666,16 +1657,16 @@ mod tests {
                 ContractYear::Y4,
             ),
             (
-                "btcx9",
-                FutureRoot::Btc,
-                ContractMonth::November,
-                ContractYear::Y9,
+                "rtyh7",
+                FutureRoot::EminiRussell2000,
+                ContractMonth::March,
+                ContractYear::Y7,
             ),
             (
-                "BTCX9",
-                FutureRoot::Btc,
-                ContractMonth::November,
-                ContractYear::Y9,
+                "RTYH7",
+                FutureRoot::EminiRussell2000,
+                ContractMonth::March,
+                ContractYear::Y7,
             ),
         ];
 
@@ -1697,7 +1688,6 @@ mod tests {
             ("6ez5", FutureRoot::EurUsd),
             ("6jz5", FutureRoot::JpyUsd),
             ("6nz5", FutureRoot::NzdUsd),
-            ("btcz5", FutureRoot::Btc),
             ("esz5", FutureRoot::EminiSp500),
             ("nqz5", FutureRoot::EminiNasdaq100),
             ("clg7", FutureRoot::CrudeOil),
@@ -1721,7 +1711,7 @@ mod tests {
     #[test]
     fn rejects_invalid_symbols() {
         let invalid = [
-            "", "invalid", "btc",     // missing month/year
+            "", "invalid", "rty",     // missing month/year
             "6e",      // missing month/year
             "6ez",     // missing year
             "btc-",    // incomplete spot
@@ -1729,6 +1719,7 @@ mod tests {
             "btcusdt", // wrong spot format (missing hyphen)
             "6ez55",   // too long
             "xxz5",    // invalid root
+            "btcf7",   // invalid root
         ];
 
         for input in invalid {
@@ -1746,7 +1737,7 @@ mod tests {
                 year: ContractYear::Y5,
             },
             FutureContract {
-                root: FutureRoot::Btc,
+                root: FutureRoot::EminiRussell2000,
                 month: ContractMonth::March,
                 year: ContractYear::Y0,
             },
@@ -1768,8 +1759,7 @@ mod tests {
     #[test]
     fn canonical_strings_parse_back_unchanged() {
         let canonical = [
-            "btc-usdt", "eth-usdt", "6ez5", "6bh4", "btcx9", "clg7", "gcg7", "sih7", "rtyh7",
-            "znh7",
+            "btc-usdt", "eth-usdt", "6ez5", "6bh4", "clg7", "gcg7", "sih7", "rtyh7", "znh7",
         ];
 
         for input in canonical {
@@ -1818,21 +1808,21 @@ mod tests {
     }
 
     #[test]
-    fn test_quant_math_btc_future() {
-        let btc = future_sym(FutureRoot::Btc);
+    fn test_quant_math_sp500_future() {
+        let es = future_sym(FutureRoot::EminiSp500);
 
-        // Tick: 5.0, Value: $25.0
+        // Tick: 0.25, Value: $12.5
 
-        // PnL Check: Price moves from 50,000 to 50,100 (diff 100)
-        // 100 / 5.0 = 20 ticks
-        // 20 ticks * $25.0 = $500 profit
-        let entry = 50_000.0;
-        let exit = 50_100.0;
-        let ticks = btc.price_to_ticks(Price(exit - entry));
-        let pnl = btc.ticks_to_usd(ticks);
+        // PnL Check: Price moves from 7,000 to 7,100 (diff 100)
+        // 100 / 0.25 = 400 ticks
+        // 400 ticks * $12.5 = $5,000 profit
+        let entry = 7_000.0;
+        let exit = 7_100.0;
+        let ticks = es.price_to_ticks(Price(exit - entry));
+        let pnl = es.ticks_to_usd(ticks);
 
-        assert_eq!(ticks.0, 20);
-        assert_f64_eq!(pnl, 500.0);
+        assert_eq!(ticks.0, 400);
+        assert_f64_eq!(pnl, 5_000.0);
     }
 
     /// The values are the outright contract specs on cmegroup.com.
@@ -1846,7 +1836,6 @@ mod tests {
             (FutureRoot::GbpUsd, 0.000_1, 6.25, 62_500.0),
             (FutureRoot::JpyUsd, 0.000_000_5, 6.25, 12_500_000.0),
             (FutureRoot::NzdUsd, 0.000_05, 5.0, 100_000.0),
-            (FutureRoot::Btc, 5.0, 25.0, 5.0),
             (FutureRoot::EminiSp500, 0.25, 12.5, 50.0),
             (FutureRoot::EminiNasdaq100, 0.25, 5.0, 20.0),
             (FutureRoot::CrudeOil, 0.01, 10.0, 1_000.0),
@@ -1861,8 +1850,6 @@ mod tests {
             assert_f64_eq!(symbol.tick_size(), tick_size);
             assert_f64_eq!(symbol.tick_value_usd(), tick_value);
 
-            // 100 points, because one point is less than a tick of the Bitcoin
-            // future.
             let ticks = symbol.price_to_ticks(Price(100.0));
             assert_f64_eq!(symbol.ticks_to_usd(ticks), 100.0 * point_value);
             assert_f64_eq!(symbol.usd_to_price_dist(100.0 * point_value).0, 100.0);
